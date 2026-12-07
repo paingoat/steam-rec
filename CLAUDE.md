@@ -13,6 +13,12 @@ dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute t
   (lake là `data/lake/`, không cần MinIO hay Colab).
 - Người làm web không cần Colab: các quy tắc Colab bên dưới chỉ áp dụng cho pipeline.
 
+## Nhánh streaming (Kafka) — đọc `docs/streaming-kafka.md` trước khi làm
+
+- Code streaming đặt trong `streaming/` (docker-compose trong `infra/stream/`); hiển thị web thì thêm adapter trong `web/`.
+- **Không sửa `src/steam_rec/`** hay `configs/`: chỉ đọc kết quả batch (top-K, catalog) và file replay `data/replay/`.
+- Không cần Colab/MinIO: dữ liệu lấy từ HF public `paingoat/steam-rec-demo` (lệnh trong doc).
+
 ## Google Colab CLI
 
 - CLI: `colab` (PyPI `google-colab-cli`, cài bằng `uv tool install google-colab-cli`; nâng cấp `uv tool upgrade google-colab-cli`).
