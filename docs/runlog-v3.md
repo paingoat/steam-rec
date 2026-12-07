@@ -13,3 +13,5 @@ orchestrator), rồi chạy lại `scripts/colab/overnight.sh` — nó tiếp t�
 | 2026-12-07 23:30 | 1 — VM | chờ máy | A100 (high-mem và thường) đều 503 Service Unavailable. Quyết định của chủ dự án: chỉ A100, thử tối đa 20 vòng (~5 phút/vòng); không có thì không chạy đêm nay, không chuyển L4. Drive do agent mount qua Chrome. |
 | 2026-12-08 01:01 | 1 — VM | xong | Có A100 thường (40 GB VRAM, 89.6 GB RAM, 12 CPU) ở lượt 12/20. Code `7950c42` đã cài; test GPU trên VM 3/3 qua. Drive mount qua Chrome lúc 01:04. `implicit` không nạp được CUDA (lỗi ABI rmm) → iALS chạy CPU 12 luồng. |
 | 2026-12-08 01:04 | 2 — data | đang chạy | ingest + game-meta, sau đó smoke → gold → train → … |
+| 2026-12-08 01:10 | 2 — data, smoke | xong | Smoke end-to-end OK: cả 6 model GPU train → evaluate A/B → report, không lỗi (CU 1.4). Phát hiện: Spark ghi thư mục `dataset%3Dv28` nên checkpoint tar Silver/Gold không chạy (cũng là lý do v2 thiếu Silver/Gold trên Drive) → sửa ở `2cbb235`, áp dụng từ phase `train`. |
+| 2026-12-08 01:11 | 3 — gold | đang chạy | silver xong 227 s. |
