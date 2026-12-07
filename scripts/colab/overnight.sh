@@ -36,7 +36,7 @@ ensure_vm() {
   rm -f "$ST/vm_sha" "$ST/vm_drive"
   log "creating session $COLAB_SESS ($COLAB_GPU)"
   for i in $(seq 1 3); do  # A100 high-mem is often 503; plain A100 (~80 GB RAM) usually is not
-    for hm in --high-mem ""; do
+    for hm in $([[ ${COLAB_HIGHMEM:-0} == 1 ]] && echo --high-mem) ""; do
       c new -s "$COLAB_SESS" --gpu "$COLAB_GPU" $hm < /dev/null >> "$OVL" 2>&1 && vm_alive &&
         { handoff "VM created ($COLAB_GPU ${hm:-standard})"; return 0; }
       log "new $COLAB_GPU ${hm:-standard} failed (round $i/3)"
