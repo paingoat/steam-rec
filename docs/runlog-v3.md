@@ -1,0 +1,11 @@
+# Runlog v3 — thêm model GPU (EASE, iALS, SASRec, Two-Tower, CB-emb, Popularity gần đây)
+
+Nhật ký tiến độ để bàn giao khi có sự cố. Mới nhất ở cuối. Kế hoạch: train → chọn trên val → refit (train+val)
+→ test một lần, giữ chuẩn đánh giá v2 (split thời gian chung, 100k user, cùng mask).
+
+**Cách tiếp tục khi bị gián đoạn:** đọc mục mới nhất bên dưới, kiểm tra `.local/v3_state.json` (máy chạy
+orchestrator), rồi chạy lại `scripts/colab/overnight.sh` — nó tiếp từ phase dở, các trial đã xong được bỏ qua.
+
+| Thời điểm (UTC+7) | Phase | Trạng thái | Ghi chú / bước tiếp |
+|---|---|---|---|
+| 2026-12-07 | 0 — code | đang làm | Nhánh `feat/gpu-models`. Mốc 1: phòng thủ local (`scripts/local/guard.sh`, chặn `run --env local --scale dev\|full`), CI. |

@@ -14,9 +14,11 @@ dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute t
 - Khi dGPU bật, 4050 chỉ hợp cho việc GPU nhỏ (embed text ~30k game, thử nhanh model torch trên mẫu). Train full
   (EASE trên 30k item, SASRec trên 3M user) vẫn chạy trên Colab A100, vì 6 GB VRAM và 16 GB RAM không đủ.
 - Công cụ: Java 17, `uv` (project dùng Python 3.13 qua uv; Python hệ thống là 3.14), Docker, `colab` CLI.
-  Mạng là **4G** (xem mục Colab).
+  Mạng hiện là **WiFi** (trước đây 4G; xem mục Colab). NetworkManager bật WiFi power-save theo mặc định.
 - **Không chạy Spark trên dữ liệu thật ở local**, kể cả scale smoke (silver vẫn quét `recommendations.csv` 2 GB).
   Máy đã từng treo khi chạy EDA Spark full song song với pytest. Không chạy hai tiến trình nặng cùng lúc.
+- Lệnh local có thể nặng chạy qua `scripts/local/guard.sh <test|docker|colab|light> -- <lệnh>` (cgroup giới hạn
+  RAM/CPU, từ chối khi RAM trống < 2.5 GB). `steam-rec run --env local --scale dev|full` bị chặn trong CLI.
 - Local chỉ dùng cho: code, ruff, unit test trên fixture nhỏ (Spark `local[2]`), job chỉ cần mạng, demo/web với bundle nhỏ.
   EDA và pipeline smoke/dev/full chạy trên Colab CPU `--high-mem`; train GPU (torch) chạy trên Colab GPU.
 
@@ -43,7 +45,7 @@ dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute t
 - **Nhiều tài khoản:** máy có nhiều tài khoản Colab; chạy CLI qua wrapper `colab-as <profile> <lệnh>` (mỗi profile một HOME
   riêng, `colab-as ls`, `colab-as all usage`). **Hỏi người dùng dùng tài khoản nào** trước khi tạo VM/tiêu CU; dùng cùng
   một profile cho cả vòng đời session (`new`/`exec`/`stop`). Plan v2 (2026-11-25) dùng profile `khai`, session `steam-rec-v2`.
-- **Mạng local là 4G:** tránh kéo file nặng về local; **hỏi trước khi tải về bất kỳ file/tập > 100 MB** (Colab download,
+- **Mạng local (WiFi, trước đây 4G) có hạn:** tránh kéo file nặng về local; **hỏi trước khi tải về bất kỳ file/tập > 100 MB** (Colab download,
   HF, dataset…). Ưu tiên xử lý dữ liệu lớn trên VM và chỉ mang về output gọn.
 - Không bao giờ lưu credentials vào repo: không có token, `kaggle.json`, `.env`, service-account JSON, và không nhúng PAT
   vào notebook/script. `colab auth` và `colab drivemount` là thao tác tương tác, nên **để người dùng tự chạy**.
