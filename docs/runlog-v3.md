@@ -15,3 +15,5 @@ orchestrator), rồi chạy lại `scripts/colab/overnight.sh` — nó tiếp t�
 | 2026-12-08 01:04 | 2 — data | đang chạy | ingest + game-meta, sau đó smoke → gold → train → … |
 | 2026-12-08 01:10 | 2 — data, smoke | xong | Smoke end-to-end OK: cả 6 model GPU train → evaluate A/B → report, không lỗi (CU 1.4). Phát hiện: Spark ghi thư mục `dataset%3Dv28` nên checkpoint tar Silver/Gold không chạy (cũng là lý do v2 thiếu Silver/Gold trên Drive) → sửa ở `2cbb235`, áp dụng từ phase `train`. |
 | 2026-12-08 01:11 | 3 — gold | đang chạy | silver xong 227 s. |
+| 2026-12-08 01:17 | 3 — gold | xong | Gold khớp v2 tuyệt đối: users 3,001,426; items 30,715; train core 21,358,504; warm val 402,178; warm test 598,016; 100k eval users mỗi split. |
+| 2026-12-08 01:21 | 4 — train (Spark) | đang chạy | popularity, CB xong (val ndcg@20 CB tốt nhất 0.0223, w_desc 1.0); ALS rank 32 đang fit (~22 phút). CU đã tiêu 2.2. |
