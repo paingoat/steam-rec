@@ -48,7 +48,7 @@ ensure_vm() {
 }
 
 bootstrap() {  # idempotent per commit: re-uploads code when HEAD changed (agent fixes during the night)
-  local sha; sha=$(git rev-parse HEAD)
+  local sha; sha=$(git log -1 --format=%H -- src scripts configs tests requirements-colab.txt requirements-colab-gpu.txt pyproject.toml)  # docs-only commits do not restart the kernel
   [[ -f $ST/vm_sha && $(cat "$ST/vm_sha") == "$sha" ]] && return 0
   if [[ -f $ST/vm_sha ]]; then  # new code on a live VM: imported modules are cached in the kernel -> restart it
     c restart-kernel -s "$COLAB_SESS" < /dev/null >> "$OVL" 2>&1; sleep 10
@@ -74,6 +74,8 @@ ensure_drive() {
   handoff "NEED_DRIVE_AUTH: open the OAuth URL (log: .local/logs/drivemount.log) as the profile's Google account, Allow, then scripts/colab/drivemount.sh enter && re-run overnight.sh. URL: ${url:-see log}"
   exit 3
 }
+
+cur_round() { awk '/^=== /{buf=""} {buf=buf $0 "\n"} END{printf "%s", buf}' "$1"; }  # output of the latest round only
 
 prepare() { ensure_vm; bootstrap || return 1; ensure_drive; check_cu; }
 
@@ -102,11 +104,11 @@ run_phase() {
     fi
     case $st in
       done)
-        if tail -n 400 "$lg" | grep -q '"status": "incomplete"'; then log "$name incomplete → next round"; continue; fi
+        if cur_round "$lg" | grep -q '"status": "incomplete"'; then log "$name incomplete → next round"; continue; fi
         touch "$ST/done/$name"; handoff "✅ $name done (CU spent $(cat "$ST/cu_spent" 2>/dev/null || echo ?))"; return 0 ;;
       failed)
-        if tail -n 400 "$lg" | grep -q '"status": "incomplete"'; then continue; fi
-        if tail -n 400 "$lg" | grep -q '"status": "failed", "error"' && ! tail -n 60 "$lg" | grep -q Traceback; then
+        if cur_round "$lg" | grep -q '"status": "incomplete"'; then continue; fi
+        if cur_round "$lg" | grep -q '"status": "failed", "error"' && ! cur_round "$lg" | grep -q Traceback; then
           touch "$ST/done/$name"; handoff "⚠️ $name finished with model failures (see v3/failed/ on the VM, log $lg)"; return 0
         fi
         handoff "NEED_AGENT: $name failed — $(grep -E 'Error|error' "$lg" | tail -1 | cut -c1-300)"; exit 4 ;;
