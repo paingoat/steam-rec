@@ -34,12 +34,16 @@ check_cu() {
 ensure_vm() {
   vm_alive && return 0
   rm -f "$ST/vm_sha" "$ST/vm_drive"
-  log "creating session $COLAB_SESS ($COLAB_GPU, high-mem)"
-  for i in $(seq 1 6); do
-    c new -s "$COLAB_SESS" --gpu "$COLAB_GPU" --high-mem < /dev/null >> "$OVL" 2>&1 && vm_alive && { handoff "VM created ($COLAB_GPU)"; return 0; }
-    log "new failed (try $i/6), retry in 10 min"; sleep 600
+  log "creating session $COLAB_SESS ($COLAB_GPU)"
+  for i in $(seq 1 3); do  # A100 high-mem is often 503; plain A100 (~80 GB RAM) usually is not
+    for hm in --high-mem ""; do
+      c new -s "$COLAB_SESS" --gpu "$COLAB_GPU" $hm < /dev/null >> "$OVL" 2>&1 && vm_alive &&
+        { handoff "VM created ($COLAB_GPU ${hm:-standard})"; return 0; }
+      log "new $COLAB_GPU ${hm:-standard} failed (round $i/3)"
+    done
+    sleep 300
   done
-  c new -s "$COLAB_SESS" --gpu L4 < /dev/null >> "$OVL" 2>&1 && vm_alive && { handoff "A100 unavailable for 1h: VM created on L4"; return 0; }
+  c new -s "$COLAB_SESS" --gpu L4 < /dev/null >> "$OVL" 2>&1 && vm_alive && { handoff "A100 unavailable: VM created on L4"; return 0; }
   handoff "cannot create a VM (A100 and L4)"; exit 5
 }
 
