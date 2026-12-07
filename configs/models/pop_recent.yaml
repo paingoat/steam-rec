@@ -1,0 +1,2 @@
+# Recent-window popularity: positives in the last N days before the fit cut-off.
+grid: {days: [7, 14, 30, 60]}

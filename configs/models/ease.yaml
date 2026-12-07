@@ -1,0 +1,2 @@
+# EASE closed form on binary train positives (GPU). lam = L2 on the item-item weights.
+grid: {lam: [100.0, 300.0, 1000.0, 3000.0]}
