@@ -19,3 +19,4 @@ orchestrator), rồi chạy lại `scripts/colab/overnight.sh` — nó tiếp t�
 | 2026-12-08 01:21 | 4 — train (Spark) | đang chạy | popularity, CB xong (val ndcg@20 CB tốt nhất 0.0223, w_desc 1.0); ALS rank 32 đang fit (~22 phút). CU đã tiêu 2.2. |
 | 2026-12-08 01:43 | 4 — train (Spark) | xong | Val ndcg@20: popularity, CB 0.0223, **ALS r32 0.0638** (R@20 0.141). Checkpoint tar Silver/Gold lên Drive đã chạy (9 bảng, có SHA-256). |
 | 2026-12-08 01:54 | 5 — GPU | đang chạy | pop_recent xong (tốt nhất 30 ngày, val ndcg@20 0.0488). **EASE xong: λ=300, val ndcg@20 0.0809** (+27% so với ALS r32); Gram 311 s, mỗi λ 4 s. iALS đang chạy (CPU). CU đã tiêu 6.2. |
+| 2026-12-08 02:23 | 5 — GPU | sự cố đã xử lý | iALS xong 8/8 (CPU, ~3.7 phút/fit), tốt nhất rank 64 / α 5 / reg 0.01: val ndcg@20 **0.0672** (> Spark ALS 0.0638, < EASE 0.0809). Orchestrator báo nhầm `incomplete` (đọc cả log lượt cũ) → dừng NEED_AGENT; sửa ở `14e3d6c`, chạy lại từ cb_emb. |
