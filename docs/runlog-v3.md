@@ -10,3 +10,4 @@ orchestrator), rồi chạy lại `scripts/colab/overnight.sh` — nó tiếp t�
 |---|---|---|---|
 | 2026-12-07 | 0 — code | đang làm | Nhánh `feat/gpu-models`. Mốc 1: phòng thủ local (`scripts/local/guard.sh`, chặn `run --env local --scale dev\|full`), CI. |
 | 2026-12-07 | 0 — code | xong | Mốc 2–5: model v3 + đường chấm chung (test khớp `_topk_rows`, `spark_metrics`), stage v3, checkpoint tar Silver/Gold, orchestrator `scripts/colab/overnight.sh` (trạng thái ở `.local/v3/`). Bước tiếp: phase `data` → `smoke` trên VM. |
+| 2026-12-07 23:30 | 1 — VM | chờ máy | A100 (high-mem và thường) đều 503 Service Unavailable. Quyết định của chủ dự án: chỉ A100, thử tối đa 20 vòng (~5 phút/vòng); không có thì không chạy đêm nay, không chuyển L4. Drive do agent mount qua Chrome. |
