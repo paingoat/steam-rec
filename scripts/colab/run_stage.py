@@ -68,7 +68,9 @@ def _sha(p):
 
 
 def _table_dirs(rid):
-    return [p for sub in ("silver", "gold") for p in (LAKE / sub).glob(f"*/dataset=*/run={rid}") if p.is_dir()]
+    # Spark writes the URI-encoded key: "dataset=v28" lands on disk as "dataset%3Dv28" (same for run=)
+    return [p for sub in ("silver", "gold") for p in (LAKE / sub).glob("*/dataset*/run*")
+            if p.is_dir() and p.name.endswith(rid)]
 
 
 def restore(rid):
