@@ -23,3 +23,20 @@ orchestrator), rồi chạy lại `scripts/colab/overnight.sh` — nó tiếp t�
 | 2026-12-08 02:29 | 5 — GPU | đang chạy | cb_emb xong: MiniLM embed 30.7k game 27 s; tốt nhất w_emb 0.5 → val ndcg@20 0.0226 (≈ CB TF-IDF 0.0223; embedding gần như không giúp, w_emb lớn còn tệ hơn). SASRec d64: epoch 6 val ndcg (20k user) **0.0867** — đang dẫn, ~55 s/epoch. CU 11.8. |
 | 2026-12-08 02:50 | 5 — GPU | xong | **SASRec d128: val ndcg@20 0.0954** (tốt nhất, early stop, ~55 s/epoch), d64 0.0915. **Two-Tower d128: 0.0821**, d64 0.0805 (~6 s/epoch). Mọi grid đã xong, không trial nào lỗi. Xếp hạng val: SASRec > Two-Tower ≈ EASE (0.0809) > iALS 0.0672 > Spark ALS 0.0638 > pop_recent 0.0488 > CB/CB-emb ~0.022. |
 | 2026-12-08 02:50 | 6 — refit | đang chạy | Spark refit (pop, CB, ALS r32 trên train+val), sau đó evaluate-v3 từng model (A + refit B), evaluate Spark, report. CU 15.0. |
+| 2026-12-08 03:32 | 6–7 — refit, evaluate, report | **xong** | Mọi phase xong, VM đã stop (`sessions` trống). Tổng CU **22.2** / trần 100. Báo cáo: `reports/benchmark_v3.md` (+ `reports/v3/*.json`). Kiểm chứng: Spark popularity test A R@20 0.0565 và ALS 0.1246 khớp v2. |
+
+## Kết quả (test, chấm một lần)
+
+| Model | test A R@20 | test A NDCG@20 | test B (refit) R@20 | test B NDCG@20 |
+|---|---|---|---|---|
+| **SASRec d128** | **0.2097** | **0.0928** | **0.2187** | **0.0980** |
+| EASE λ300 | 0.1494 | 0.0661 | 0.1579 | 0.0703 |
+| Two-Tower d128 | 0.1487 | 0.0661 | 0.1571 | 0.0702 |
+| pop_recent 30 ngày | 0.1335 | 0.0540 | 0.1456 | 0.0753 |
+| iALS r64 | 0.1266 | 0.0566 | 0.1320 | 0.0594 |
+| Spark ALS r32 (v2) | 0.1246 | 0.0556 | 0.1303 | 0.0581 |
+| Popularity (v2) | 0.0565 | 0.0234 | 0.0564 | 0.0237 |
+| CB + MiniLM | 0.0451 | 0.0202 | 0.0469 | 0.0210 |
+| CB TF-IDF (v2) | 0.0440 | 0.0196 | 0.0460 | 0.0205 |
+
+Sự cố trong đêm: A100 hết máy ~2 giờ (503, có máy ở lượt 12/20); checkpoint Silver/Gold không chạy do tên thư mục bị mã hoá URL (đã sửa); orchestrator báo nhầm `incomplete` (đã sửa). `implicit` không có CUDA trên Colab → iALS chạy CPU.
