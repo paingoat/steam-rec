@@ -17,3 +17,5 @@ orchestrator), rồi chạy lại `scripts/colab/overnight.sh` — nó tiếp t�
 | 2026-12-08 01:11 | 3 — gold | đang chạy | silver xong 227 s. |
 | 2026-12-08 01:17 | 3 — gold | xong | Gold khớp v2 tuyệt đối: users 3,001,426; items 30,715; train core 21,358,504; warm val 402,178; warm test 598,016; 100k eval users mỗi split. |
 | 2026-12-08 01:21 | 4 — train (Spark) | đang chạy | popularity, CB xong (val ndcg@20 CB tốt nhất 0.0223, w_desc 1.0); ALS rank 32 đang fit (~22 phút). CU đã tiêu 2.2. |
+| 2026-12-08 01:43 | 4 — train (Spark) | xong | Val ndcg@20: popularity, CB 0.0223, **ALS r32 0.0638** (R@20 0.141). Checkpoint tar Silver/Gold lên Drive đã chạy (9 bảng, có SHA-256). |
+| 2026-12-08 01:54 | 5 — GPU | đang chạy | pop_recent xong (tốt nhất 30 ngày, val ndcg@20 0.0488). **EASE xong: λ=300, val ndcg@20 0.0809** (+27% so với ALS r32); Gram 311 s, mỗi λ 4 s. iALS đang chạy (CPU). CU đã tiêu 6.2. |
