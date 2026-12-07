@@ -35,16 +35,16 @@ ensure_vm() {
   vm_alive && return 0
   rm -f "$ST/vm_sha" "$ST/vm_drive"
   log "creating session $COLAB_SESS ($COLAB_GPU)"
-  for i in $(seq 1 3); do  # A100 high-mem is often 503; plain A100 (~80 GB RAM) usually is not
+  local rounds=${VM_ROUNDS:-20}
+  for i in $(seq 1 "$rounds"); do  # owner decision 2026-12-07: A100 only, no L4 fallback
     for hm in $([[ ${COLAB_HIGHMEM:-0} == 1 ]] && echo --high-mem) ""; do
       c new -s "$COLAB_SESS" --gpu "$COLAB_GPU" $hm < /dev/null >> "$OVL" 2>&1 && vm_alive &&
-        { handoff "VM created ($COLAB_GPU ${hm:-standard})"; return 0; }
-      log "new $COLAB_GPU ${hm:-standard} failed (round $i/3)"
+        { handoff "VM created ($COLAB_GPU ${hm:-standard}) at round $i"; return 0; }
+      log "new $COLAB_GPU ${hm:-standard} failed (round $i/$rounds)"
     done
-    sleep 300
+    (( i < rounds )) && sleep 300
   done
-  c new -s "$COLAB_SESS" --gpu L4 < /dev/null >> "$OVL" 2>&1 && vm_alive && { handoff "A100 unavailable: VM created on L4"; return 0; }
-  handoff "cannot create a VM (A100 and L4)"; exit 5
+  handoff "no $COLAB_GPU after ${VM_ROUNDS:-20} rounds: not running tonight"; exit 5
 }
 
 bootstrap() {  # idempotent per commit: re-uploads code when HEAD changed (agent fixes during the night)
