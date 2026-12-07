@@ -9,3 +9,4 @@ orchestrator), rồi chạy lại `scripts/colab/overnight.sh` — nó tiếp t�
 | Thời điểm (UTC+7) | Phase | Trạng thái | Ghi chú / bước tiếp |
 |---|---|---|---|
 | 2026-12-07 | 0 — code | đang làm | Nhánh `feat/gpu-models`. Mốc 1: phòng thủ local (`scripts/local/guard.sh`, chặn `run --env local --scale dev\|full`), CI. |
+| 2026-12-07 | 0 — code | xong | Mốc 2–5: model v3 + đường chấm chung (test khớp `_topk_rows`, `spark_metrics`), stage v3, checkpoint tar Silver/Gold, orchestrator `scripts/colab/overnight.sh` (trạng thái ở `.local/v3/`). Bước tiếp: phase `data` → `smoke` trên VM. |

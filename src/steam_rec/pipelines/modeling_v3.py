@@ -188,13 +188,20 @@ def run_train_gpu(ctx: Ctx, model: str) -> dict:
     ok = [r for r in rows if "val" in r]
     if not ok:
         raise RuntimeError(f"{model}: every trial failed: {[r.get('error') for r in rows]}")
+    _free(ctx)
     best = max(ok, key=lambda r: r["val"][primary])
     ctx.put_json(ctx.art("v3", "selection", f"{model}.json"), best)
     return {"best": best["key"], primary: best["val"][primary], "trials": len(rows), "failed": len(rows) - len(ok)}
 
 
-def _free() -> None:
+def _free(ctx: Ctx | None = None) -> None:
+    """Drop big per-model caches (EASE Gram matrix: n_items² floats on the GPU) before the next model."""
     import gc as pygc
+
+    if ctx is not None and ctx.run_id in _DATA:
+        for fd in _DATA[ctx.run_id].fit.values():
+            for key in ("gram_gpu", "gram_np"):
+                fd._cache.pop(key, None)
 
     pygc.collect()
     if gc.torch is not None and gc.torch.cuda.is_available():
@@ -220,7 +227,7 @@ def run_evaluate_v3(ctx: Ctx, model: str) -> dict:
     ctx.put_json(ctx.art("v3", "test", f"{model}.json"), out)
     LOG.info("TEST v3 %-10s A %s | B %s", model, out["A"][_primary(ctx)], out["B"][_primary(ctx)])
     del score
-    _free()
+    _free(ctx)
     return {"A": out["A"][_primary(ctx)], "B": out["B"][_primary(ctx)]}
 
 
