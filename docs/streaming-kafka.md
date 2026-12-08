@@ -10,6 +10,7 @@
 |---|---|
 | Việc phải làm | Kafka (KRaft) + producer phát lại review + Spark Structured Streaming tính game hot, hit-rate theo mô hình, tốc độ/độ trễ + hiển thị + benchmark |
 | Thư mục được viết | `streaming/`, `infra/stream/`, `web/` (chỉ thêm adapter/endpoint), `tests/` (test của streaming), `pyproject.toml` (chỉ thêm dependency group `stream`) |
+| **Hạ tầng Docker** | Theo **[`docs/infra-contract.md`](infra-contract.md)**: network ngoài `steam-rec-net`, project `steam-rec-stream`, service `kafka` (`kafka:9092` trong network, `127.0.0.1:9094` từ host) và `kafka-ui` (host 8090). Chạy `scripts/infra/net.sh` trước `docker compose up` |
 | **Cấm sửa** | `src/steam_rec/`, `configs/`, `scripts/colab/`, `scripts/demo/` (thiếu API thì đề xuất cho chủ dự án) |
 | Lấy dữ liệu | `uv run --with huggingface_hub python scripts/demo/fetch_stream.py` → `data/replay/` (23 MB, kiểm tra SHA-256) |
 | Tiêu chí đúng | Phát lại **toàn bộ** replay thì hit-rate mỗi mô hình phải **bằng đúng** số trong mục 4 |
@@ -157,7 +158,7 @@ Tự kiểm tra: viết `streaming/check_reference.py` đọc kết quả của 
 
 | # | Việc | Xong khi |
 |---|---|---|
-| 1 | `infra/stream/docker-compose.yml`: Kafka 1 node (image `apache/kafka`, chế độ KRaft, không Zookeeper) + Kafka UI (`provectuslabs/kafka-ui` hoặc tương đương). Giới hạn RAM container (Kafka heap ~512 MB) | `docker compose up -d` chạy được, mở được Kafka UI |
+| 1 | `infra/stream/docker-compose.yml` **theo `docs/infra-contract.md`**: `name: steam-rec-stream`, network ngoài `steam-rec-net`, service `kafka` (image `apache/kafka`, KRaft 1 node, không Zookeeper; listener `PLAINTEXT` `kafka:9092` + `EXTERNAL` `127.0.0.1:9094`) + `kafka-ui` (`provectuslabs/kafka-ui` hoặc tương đương, host 8090). `container_name` tiền tố `steam-rec-`. `mem_limit` = `memswap_limit` (Kafka heap ~512 MB trong container ~1g). Env trong `infra/stream/.env` (gitignored) + `.env.example` | `scripts/infra/net.sh && docker compose -f infra/stream/docker-compose.yml up -d` chạy được, mở được Kafka UI ở `127.0.0.1:8090` |
 | 2 | `streaming/producer.py`: đọc `replay_test.parquet` theo thứ tự `date`, gửi từng dòng (JSON, mục 7) vào topic `steam.reviews` (3 partition, key = `user_id`). Tham số `--rate` (sự kiện/giây), `--limit`, `--start-date`. `date` chỉ có ngày nên `--rate` quyết định tốc độ phát | Thấy message trên Kafka UI, đúng số lượng |
 | 3 | `streaming/stream_job.py`: Spark Structured Streaming đọc topic → (1) game hot theo cửa sổ trượt trên event time `date`, (2) hit-rate theo `model` × tuần (join stream với bảng tĩnh `topk_stream.parquet`), (3) throughput và độ trễ (`processed_at - sent_at`, p50/p95) → ghi Parquet vào `data/stream/<query>/` (hoặc Postgres). **Mỗi query có `checkpointLocation` riêng** | Tắt job giữa chừng rồi bật lại: không mất, không trùng. Phát lại hết replay thì `check_reference.py` khớp mục 4 |
 | 4 | Hiển thị: mục "Đang hot" + biểu đồ hit-rate các mô hình theo tuần, trên web (endpoint trong `web/backend`) **hoặc** dashboard Streamlit (`streaming/dashboard.py`). Tên game lấy từ `catalog.parquet` | Demo được trực tiếp khi producer đang chạy |

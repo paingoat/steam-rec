@@ -38,6 +38,8 @@ dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute t
 ## Nhánh streaming (Kafka) — đọc `docs/streaming-kafka.md` trước khi làm
 
 - Code streaming đặt trong `streaming/` (docker-compose trong `infra/stream/`); hiển thị web thì thêm adapter trong `web/`.
+- Docker: theo `docs/infra-contract.md` (network ngoài `steam-rec-net`, project `steam-rec-stream`, service `kafka`/`kafka-ui`,
+  cổng cố định). Chỉ sửa `infra/stream/`; compose của nhánh chính là `infra/compose.yaml`, không đụng tới.
 - **Không sửa `src/steam_rec/`, `configs/`, `scripts/colab/`, `scripts/demo/`**; thư viện mới vào dependency group
   `stream` của `pyproject.toml`.
 - Dữ liệu: `uv run --with huggingface_hub python scripts/demo/fetch_stream.py` → `data/replay/` (replay, top-20 của
