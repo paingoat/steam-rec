@@ -25,6 +25,19 @@ dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute t
 - Local chỉ dùng cho: code, ruff, unit test trên fixture nhỏ (Spark `local[2]`), job chỉ cần mạng, demo/web với bundle nhỏ.
   EDA và pipeline smoke/dev/full chạy trên Colab CPU `--high-mem`; train GPU (torch) chạy trên Colab GPU.
 
+## Hạ tầng Docker (compose) — đọc `docs/infra.md` trước khi làm
+
+- Một compose `infra/compose.yaml` (project `steam-rec`), chia profile: mặc định SILO, `spark` (master + 2 worker),
+  `airflow` (kèm spark), `web`, `client` (driver tạm thời). Tên service, cổng, network ngoài `steam-rec-net`: theo
+  `docs/infra-contract.md`, file này giống hệt trên nhánh `stream/kafka`; đổi thì cherry-pick sang cả hai nhánh.
+- Luôn bật bằng `scripts/infra/up.sh [--env-file infra/.env.local|.env.vps] <profile...>`: script tự tính tổng
+  `mem_limit` so với RAM trống. **Không bật mọi profile cùng lúc ở local** (khoảng 5,7 GB).
+- `guard.sh` **không** giới hạn được container. Với container, `mem_limit = memswap_limit` trong compose là lớp bảo
+  vệ chính; heap JVM phải nhỏ hơn limit (`tests/unit/test_infra_sizes.py`).
+- Kích thước chỉ đổi trong `infra/.env.local` / `infra/.env.vps`. Secret ở `infra/.env` (gitignored, `up.sh` tự
+  sinh): không đọc, không in ra.
+- Env `cluster` ở local chỉ chạy `--scale fixture`. Env `colab` giữ nguyên, dùng cho train/model GPU.
+
 ## Web demo (tạm thời) — đọc `docs/web-demo.md` trước khi làm
 
 - Thiết kế chính là pipeline batch trong `src/steam_rec/`. Phần web chỉ là lớp vỏ tạm thời quanh
