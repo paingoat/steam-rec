@@ -1,0 +1,4 @@
+# CB: TF-IDF tags/genres/categories (from the Spark train stage) + MiniLM text embedding, item-kNN.
+w_tag: 1.0
+neighbors: 100
+grid: {w_emb: [0.5, 1.0, 2.0]}

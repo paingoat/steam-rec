@@ -1,0 +1,52 @@
+{
+  "popularity": {
+    "users": 100000,
+    "targets_per_user": 1.45656,
+    "recall@10": 0.033895,
+    "ndcg@10": 0.017429,
+    "eligible_user_coverage@10": 1.0,
+    "recall@20": 0.056461,
+    "ndcg@20": 0.023417,
+    "eligible_user_coverage@20": 1.0,
+    "catalog_coverage@10": 0.001009,
+    "catalog_coverage@20": 0.001758
+  },
+  "cb": {
+    "users": 100000,
+    "targets_per_user": 1.45656,
+    "recall@10": 0.027858,
+    "ndcg@10": 0.015261,
+    "eligible_user_coverage@10": 1.0,
+    "recall@20": 0.044024,
+    "ndcg@20": 0.019603,
+    "eligible_user_coverage@20": 1.0,
+    "catalog_coverage@10": 0.516035,
+    "catalog_coverage@20": 0.657334
+  },
+  "als": {
+    "users": 100000,
+    "targets_per_user": 1.45656,
+    "recall@10": 0.07852,
+    "ndcg@10": 0.043177,
+    "eligible_user_coverage@10": 1.0,
+    "recall@20": 0.12465,
+    "ndcg@20": 0.055605,
+    "eligible_user_coverage@20": 1.0,
+    "catalog_coverage@10": 0.021846,
+    "catalog_coverage@20": 0.026111
+  },
+  "_selection": {
+    "primary_metric": "ndcg@20",
+    "als": {
+      "rank": 32,
+      "regParam": 0.1,
+      "alpha": 5.0,
+      "maxIter": 10
+    },
+    "cb": {
+      "w_tag": 1.0,
+      "w_desc": 1.0,
+      "neighbors": 100
+    }
+  }
+}

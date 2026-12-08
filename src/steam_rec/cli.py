@@ -84,7 +84,7 @@ def eda_time_cmd(env: str = EnvOpt, scale: str = typer.Option("full", "--scale")
     typer.echo(json.dumps([{k: c[k] for k in ("t_val", "t_test", "core_users")} for c in rep["candidates"]]))
 
 
-STAGES = ["silver", "gold", "train", "evaluate", "recommend"]
+STAGES = ["silver", "gold", "train", "evaluate", "recommend", "export-inputs", "refit"]
 StagesArg = typer.Argument(..., help=f"one or more of {STAGES} or 'all'")
 
 
@@ -100,10 +100,11 @@ def _ctx(env: str, scale: str, run_id: str | None):
 
 
 def _stage_fn(name: str):
-    from steam_rec.pipelines import gold, modeling, silver
+    from steam_rec.pipelines import gold, modeling, modeling_v3, silver
 
     return {"silver": silver.run_silver, "gold": gold.run_gold, "train": modeling.run_train,
-            "evaluate": modeling.run_evaluate, "recommend": modeling.run_recommend}[name]
+            "evaluate": modeling.run_evaluate, "recommend": modeling.run_recommend,
+            "export-inputs": modeling_v3.run_export_inputs, "refit": modeling_v3.run_refit}[name]
 
 
 @app.command("run")
@@ -114,12 +115,18 @@ def run_cmd(
     force: bool = typer.Option(False, "--force", help="recompute stages even if already done"),
 ) -> None:
     """Run pipeline stages (idempotent per run_id; finished stages are skipped)."""
+    import os
+
     from steam_rec.pipelines.runner import run_stage
 
-    names = STAGES if stages == ["all"] else stages
+    names = STAGES[:5] if stages == ["all"] else stages
     bad = [s for s in names if s not in STAGES]
     if bad:
         raise typer.BadParameter(f"unknown stages {bad}")
+    if env == "local" and scale in ("dev", "full") and os.environ.get("STEAM_REC_ALLOW_LOCAL_HEAVY") != "1":
+        # The 16 GB laptop froze on real-data Spark (2026-11-25): real-scale stages run on Colab only.
+        raise typer.BadParameter(f"--env local --scale {scale} is blocked (laptop RAM); run it on Colab, "
+                                 "or set STEAM_REC_ALLOW_LOCAL_HEAVY=1 if you really mean it")
     ctx = _ctx(env, scale, run_id)
     for name in names:
         run_stage(ctx, name, _stage_fn(name), force=force)

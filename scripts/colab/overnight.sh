@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# overnight.sh — v3 run on Colab, resumable state machine. Re-run it after any stop: finished phases are skipped
+# (.local/v3/done/<phase>), finished trials/stages are skipped on the VM (stage markers + Drive checkpoints).
+#   scripts/colab/overnight.sh            run everything that is left
+#   PHASES="train gpu.ease" scripts/colab/overnight.sh   run only these phases
+# Exit codes: 0 all done (VM stopped) | 3 NEED_DRIVE_AUTH (open the URL in .local/HANDOFF.md, then
+#   scripts/colab/drivemount.sh enter, re-run) | 4 NEED_AGENT (phase failed: see log) | 5 no VM | 6 CU cap reached
+# Colab rules (CLAUDE.md): foreground exec only, explicit --timeout, `< /dev/null`, one session name, stop at the end.
+set -uo pipefail
+REPO="$(git rev-parse --show-toplevel)"; cd "$REPO"; . ./.colab.conf
+ST=.local/v3; mkdir -p "$ST/done" .local/logs
+OVL=.local/logs/overnight.log; HO=.local/HANDOFF.md
+[[ -f $ST/run_id ]] || echo "$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short HEAD)-v3full" > "$ST/run_id"
+[[ -f $ST/smoke_run_id ]] || echo "$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short HEAD)-v3smoke" > "$ST/smoke_run_id"
+RID=$(cat "$ST/run_id"); SRID=$(cat "$ST/smoke_run_id")
+
+export GUARD_MIN_AVAIL_MB=${GUARD_MIN_AVAIL_MB:-1200}   # colab clients are light; still refuse on a starving box
+log() { echo "[$(date '+%F %T')] $*" | tee -a "$OVL" >&2; }
+handoff() { echo "- $(date '+%F %T') — $*" >> "$HO"; log "HANDOFF: $*"; }
+c() { scripts/local/guard.sh colab -- colab-as "$COLAB_PROFILE" "$@" 2> >(grep -v -E 'new version|colab update|silence this' >&2); }
+
+vm_alive() { c sessions 2>/dev/null | grep -q -- "$COLAB_SESS"; }
+balance() { c usage 2>/dev/null | sed -nE 's/.*balance: ([0-9.]+).*/\1/p' | head -1; }
+check_cu() {
+  local b; b=$(balance); [[ -z $b ]] && return 0
+  [[ -f $ST/cu_start ]] || echo "$b" > "$ST/cu_start"
+  local spent; spent=$(awk -v a="$(cat "$ST/cu_start")" -v b="$b" 'BEGIN{printf "%.1f", a-b}')
+  echo "$spent" > "$ST/cu_spent"
+  if awk -v s="$spent" -v cap="$CU_CAP" 'BEGIN{exit !(s>cap)}'; then
+    handoff "CU cap reached (spent $spent > $CU_CAP): stopping VM"; c stop -s "$COLAB_SESS" < /dev/null; exit 6
+  fi
+}
+
+ensure_vm() {
+  vm_alive && return 0
+  rm -f "$ST/vm_sha" "$ST/vm_drive"
+  log "creating session $COLAB_SESS ($COLAB_GPU)"
+  local rounds=${VM_ROUNDS:-20}
+  for i in $(seq 1 "$rounds"); do  # owner decision 2026-12-07: A100 only, no L4 fallback
+    for hm in $([[ ${COLAB_HIGHMEM:-0} == 1 ]] && echo --high-mem) ""; do
+      c new -s "$COLAB_SESS" --gpu "$COLAB_GPU" $hm < /dev/null >> "$OVL" 2>&1 && vm_alive &&
+        { handoff "VM created ($COLAB_GPU ${hm:-standard}) at round $i"; return 0; }
+      log "new $COLAB_GPU ${hm:-standard} failed (round $i/$rounds)"
+    done
+    (( i < rounds )) && sleep 300
+  done
+  handoff "no $COLAB_GPU after ${VM_ROUNDS:-20} rounds: not running tonight"; exit 5
+}
+
+bootstrap() {  # idempotent per commit: re-uploads code when HEAD changed (agent fixes during the night)
+  local sha; sha=$(git log -1 --format=%H -- src scripts configs tests requirements-colab.txt requirements-colab-gpu.txt pyproject.toml)  # docs-only commits do not restart the kernel
+  [[ -f $ST/vm_sha && $(cat "$ST/vm_sha") == "$sha" ]] && return 0
+  if [[ -f $ST/vm_sha ]]; then  # new code on a live VM: imported modules are cached in the kernel -> restart it
+    c restart-kernel -s "$COLAB_SESS" < /dev/null >> "$OVL" 2>&1; sleep 10
+  fi
+  git archive --format=tar.gz -o .local/src.tgz HEAD && echo "$sha" > .local/src.sha
+  c upload -s "$COLAB_SESS" .local/src.tgz /content/src.tgz < /dev/null >> "$OVL" 2>&1 &&
+  c upload -s "$COLAB_SESS" .local/src.sha /content/src.sha < /dev/null >> "$OVL" 2>&1 &&
+  c exec -s "$COLAB_SESS" --timeout 900 -f scripts/colab/bootstrap.py < /dev/null >> "$OVL" 2>&1 &&
+  c exec -s "$COLAB_SESS" --timeout 900 -f scripts/colab/gpu_setup.py < /dev/null >> "$OVL" 2>&1 ||
+    { log "bootstrap failed"; return 1; }
+  echo "$sha" > "$ST/vm_sha"; log "code ${sha:0:7} installed on VM"
+}
+
+ensure_drive() {
+  [[ -f $ST/vm_drive ]] && return 0
+  local out; out=$(c exec -s "$COLAB_SESS" --timeout 120 --env PHASE=none -f scripts/colab/status.py < /dev/null 2>&1)
+  if grep -q "DRIVE True" <<< "$out"; then touch "$ST/vm_drive"; return 0; fi
+  local url; url=$(scripts/colab/drivemount.sh start | grep -m1 -oE 'https://accounts.google.com[^ ]+')
+  sleep 5
+  if c exec -s "$COLAB_SESS" --timeout 120 --env PHASE=none -f scripts/colab/status.py < /dev/null 2>&1 | grep -q "DRIVE True"; then
+    touch "$ST/vm_drive"; return 0
+  fi
+  handoff "NEED_DRIVE_AUTH: open the OAuth URL (log: .local/logs/drivemount.log) as the profile's Google account, Allow, then scripts/colab/drivemount.sh enter && re-run overnight.sh. URL: ${url:-see log}"
+  exit 3
+}
+
+cur_round() { awk '/^=== /{buf=""} {buf=buf $0 "\n"} END{printf "%s", buf}' "$1"; }  # output of the latest round only
+
+prepare() { ensure_vm; bootstrap || return 1; ensure_drive; check_cu; }
+
+remote_status() {  # non-blocking (contents API): works while the kernel is busy
+  rm -f "$ST/st.json"
+  c download -s "$COLAB_SESS" "/content/work/status/$1.json" "$ST/st.json" < /dev/null > /dev/null 2>&1
+  [[ -f $ST/st.json ]] && python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["state"])' "$ST/st.json" || echo missing
+}
+
+# run_phase <name> <timeout_s> <max_rounds> KEY=VAL...   (rounds: re-exec while the stage reports "incomplete")
+run_phase() {
+  local name=$1 to=$2 rounds=$3; shift 3
+  [[ -f $ST/done/$name ]] && { log "skip $name (done)"; return 0; }
+  local envs=(--env "PHASE=$name"); for kv in "$@"; do envs+=(--env "$kv"); done
+  local lg=".local/logs/v3_${name}.log" fails=0 round=0
+  while (( round < rounds )); do
+    prepare || { fails=$((fails+1)); (( fails > 4 )) && { handoff "NEED_AGENT: cannot prepare VM for $name"; exit 4; }; sleep 60; continue; }
+    round=$((round+1)); log "▶ $name round $round/$rounds (timeout ${to}s)"
+    echo "=== $(date '+%F %T') round $round" >> "$lg"
+    c exec -s "$COLAB_SESS" --timeout "$to" "${envs[@]}" -f scripts/colab/run_stage.py < /dev/null >> "$lg" 2>&1
+    local rc=$? st; st=$(remote_status "$name")
+    if [[ $st == running ]] && vm_alive; then   # client died / timed out locally while the cell keeps running
+      log "$name: client ended (rc=$rc) but cell still running → waiter exec"
+      c exec -s "$COLAB_SESS" --timeout "$to" --env "PHASE=$name" -f scripts/colab/status.py < /dev/null >> "$lg" 2>&1
+      st=$(remote_status "$name")
+    fi
+    case $st in
+      done)
+        if cur_round "$lg" | grep -q '"status": "incomplete"'; then log "$name incomplete → next round"; continue; fi
+        touch "$ST/done/$name"; handoff "✅ $name done (CU spent $(cat "$ST/cu_spent" 2>/dev/null || echo ?))"; return 0 ;;
+      failed)
+        if cur_round "$lg" | grep -q '"status": "incomplete"'; then continue; fi
+        if cur_round "$lg" | grep -q '"status": "failed", "error"' && ! cur_round "$lg" | grep -q Traceback; then
+          touch "$ST/done/$name"; handoff "⚠️ $name finished with model failures (see v3/failed/ on the VM, log $lg)"; return 0
+        fi
+        handoff "NEED_AGENT: $name failed — $(grep -E 'Error|error' "$lg" | tail -1 | cut -c1-300)"; exit 4 ;;
+      *)
+        fails=$((fails+1)); round=$((round-1))
+        log "$name: state=$st rc=$rc vm_alive=$(vm_alive && echo y || echo n) (fail $fails)"
+        (( fails > 4 )) && { handoff "NEED_AGENT: $name keeps failing before start (state=$st)"; exit 4; }
+        sleep $(( 30 * fails * fails )) ;;
+    esac
+  done
+  handoff "NEED_AGENT: $name still incomplete after $rounds rounds"; exit 4
+}
+
+finish() {
+  local A="/content/work/lake/artifacts/$RID"
+  mkdir -p "reports/v3"
+  c download -s "$COLAB_SESS" "$A/v3/report/benchmark_v3.md" reports/benchmark_v3.md < /dev/null >> "$OVL" 2>&1
+  for f in test.json test_refit.json validation.json; do
+    c download -s "$COLAB_SESS" "$A/metrics/$f" "reports/v3/$f" < /dev/null >> "$OVL" 2>&1
+  done
+  c stop -s "$COLAB_SESS" < /dev/null >> "$OVL" 2>&1
+  sleep 5; vm_alive && handoff "⚠️ session still listed after stop" || handoff "🏁 all phases done, VM stopped. Report: reports/benchmark_v3.md"
+}
+
+ALL="data smoke gold train export gpu.pop_recent gpu.ease gpu.ials gpu.cb_emb gpu.sasrec gpu.two_tower refit
+eval.pop_recent eval.ease eval.ials eval.cb_emb eval.sasrec eval.two_tower evaluate report"
+declare -A FITS=([pop_recent]=10 [ease]=10 [ials]=4 [cb_emb]=10 [sasrec]=1 [two_tower]=1)
+handoff "overnight.sh start: run $RID (smoke $SRID), pid $$"
+for ph in ${PHASES:-$ALL}; do
+  case $ph in
+    data)   run_phase data 2400 1 STAGES=ingest,game-meta SCALE=full ;;
+    smoke)  run_phase smoke 3000 3 STAGES=silver,gold,train,export-inputs,train-gpu,evaluate-v3,refit,report-v3 \
+              SCALE=smoke RUN_ID="$SRID" ;;
+    gold)   run_phase gold 3000 1 STAGES=silver,gold SCALE=full RUN_ID="$RID" ;;
+    train)  run_phase train 4200 3 STAGES=train SCALE=full RUN_ID="$RID" STEAM_REC_MAX_ALS_FITS=1 ;;
+    export) run_phase export 2400 1 STAGES=export-inputs SCALE=full RUN_ID="$RID" ;;
+    gpu.*)  m=${ph#gpu.}; run_phase "$ph" 5400 8 STAGES=train-gpu MODELS="$m" SCALE=full RUN_ID="$RID" \
+              STEAM_REC_MAX_FITS="${FITS[$m]}" ;;
+    eval.*) m=${ph#eval.}; run_phase "$ph" 5400 1 STAGES=evaluate-v3 MODELS="$m" SCALE=full RUN_ID="$RID" ;;
+    refit)  run_phase refit 4200 1 STAGES=refit SCALE=full RUN_ID="$RID" ;;
+    evaluate) run_phase evaluate 2400 1 STAGES=evaluate SCALE=full RUN_ID="$RID" ;;
+    report) run_phase report 2400 1 STAGES=report-v3,export SCALE=full RUN_ID="$RID" && finish ;;
+    *) log "unknown phase $ph"; exit 2 ;;
+  esac
+done
+exit 0

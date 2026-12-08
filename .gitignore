@@ -32,3 +32,6 @@ derby.log
 __pycache__/
 .pytest_cache/
 .ruff_cache/
+
+# Agent/orchestrator local state (handoff, logs, locks)
+.local/

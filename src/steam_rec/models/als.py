@@ -10,9 +10,9 @@ from pyspark.sql import functions as F
 from steam_rec.pipelines.runner import Ctx
 
 
-def fit_als(ctx: Ctx, params: dict) -> ALSModel:
-    """Implicit ALS on train positives. rating = confidence (1+log1p(hours)); Spark uses c = 1 + alpha*rating."""
-    train = ctx.read(ctx.gold("interactions")).filter("split = 'train'").select("user_idx", "item_idx", "confidence")
+def fit_als(ctx: Ctx, params: dict, splits: tuple[str, ...] = ("train",)) -> ALSModel:
+    """Implicit ALS on positives of `splits` (train; train+val for refit). rating = confidence (1+log1p(hours)); Spark uses c = 1 + alpha*rating."""
+    train = ctx.read(ctx.gold("interactions")).filter(F.col("split").isin(*splits)).select("user_idx", "item_idx", "confidence")
     # ~2 blocks per core: 128 blocks on an 8-core VM made each fit >25 min (shuffle overhead)
     blocks = int(os.environ.get("STEAM_REC_ALS_BLOCKS", 2 * (os.cpu_count() or 4)))
     als = ALS(userCol="user_idx", itemCol="item_idx", ratingCol="confidence", implicitPrefs=True,

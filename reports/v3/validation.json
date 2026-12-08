@@ -1,0 +1,82 @@
+{
+  "popularity": [
+    {
+      "params": {},
+      "val": {
+        "users": 100000,
+        "targets_per_user": 1.54403,
+        "recall@10": 0.048221,
+        "ndcg@10": 0.024803,
+        "eligible_user_coverage@10": 1.0,
+        "recall@20": 0.071211,
+        "ndcg@20": 0.030924,
+        "eligible_user_coverage@20": 1.0,
+        "catalog_coverage@10": 0.001042,
+        "catalog_coverage@20": 0.001758
+      }
+    }
+  ],
+  "cb": [
+    {
+      "params": {
+        "w_tag": 1.0,
+        "w_desc": 0.3,
+        "neighbors": 100
+      },
+      "val": {
+        "users": 100000,
+        "targets_per_user": 1.54403,
+        "recall@10": 0.030719,
+        "ndcg@10": 0.017284,
+        "eligible_user_coverage@10": 1.0,
+        "recall@20": 0.047975,
+        "ndcg@20": 0.021988,
+        "eligible_user_coverage@20": 1.0,
+        "catalog_coverage@10": 0.521895,
+        "catalog_coverage@20": 0.65525
+      }
+    },
+    {
+      "params": {
+        "w_tag": 1.0,
+        "w_desc": 1.0,
+        "neighbors": 100
+      },
+      "val": {
+        "users": 100000,
+        "targets_per_user": 1.54403,
+        "recall@10": 0.031011,
+        "ndcg@10": 0.017504,
+        "eligible_user_coverage@10": 1.0,
+        "recall@20": 0.048659,
+        "ndcg@20": 0.022317,
+        "eligible_user_coverage@20": 1.0,
+        "catalog_coverage@10": 0.502165,
+        "catalog_coverage@20": 0.642194
+      }
+    }
+  ],
+  "als": [
+    {
+      "params": {
+        "rank": 32,
+        "regParam": 0.1,
+        "alpha": 5.0,
+        "maxIter": 10
+      },
+      "val": {
+        "users": 100000,
+        "targets_per_user": 1.54403,
+        "recall@10": 0.089545,
+        "ndcg@10": 0.049759,
+        "eligible_user_coverage@10": 1.0,
+        "recall@20": 0.141268,
+        "ndcg@20": 0.0638,
+        "eligible_user_coverage@20": 1.0,
+        "catalog_coverage@10": 0.02152,
+        "catalog_coverage@20": 0.025851
+      },
+      "model": "als_alpha5_maxIter10_rank32_regParam0.1"
+    }
+  ]
+}
