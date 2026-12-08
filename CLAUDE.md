@@ -1,5 +1,8 @@
 # Steam Recommendation — hướng dẫn cho Claude Code
 
+Dự án chỉ dùng **Claude Code**: hướng dẫn cho agent nằm duy nhất ở file này và `.claude/` (skills). Không thêm
+`AGENTS.md`, `.codex/`, `.agents/` hay file hướng dẫn cho agent khác (đã gitignore).
+
 Bối cảnh dự án: xem `.claude/context/` (gitignored) (propose, plan). Local Ubuntu là source of truth cho code,
 dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute tạm thời.
 
