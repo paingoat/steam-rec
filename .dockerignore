@@ -1,0 +1,15 @@
+# Allow-list: images only need the package, configs and the prefetched jars/wheels (scripts/infra/prefetch.sh).
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+!configs/
+!infra/spark/
+!infra/airflow/
+!web/backend/
+!web/frontend/
+web/frontend/node_modules/
+web/frontend/.next/
+web/frontend/.env*
+**/__pycache__/

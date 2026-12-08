@@ -49,7 +49,7 @@ flowchart LR
     H --> D[Demo / Web app<br/>pyarrow + numpy, không Spark]
 ```
 
-- **Lưu trữ.** Lake nằm trên object store tương thích S3 ([PGSTY SILO](infra/silo/docker-compose.yml), chạy Docker
+- **Lưu trữ.** Lake nằm trên object store tương thích S3 ([PGSTY SILO](infra/compose.yaml), chạy Docker
   local) hoặc trên filesystem thường (`--env demo`). Mọi bảng Silver/Gold và artifact đều gắn với một `run_id`
   (`<timestamp UTC>-<git sha>-<hash config>`). Mỗi stage ghi marker `_SUCCESS`, nên chạy lại sẽ tiếp tục từ chỗ dừng
   thay vì tính lại từ đầu.
@@ -141,9 +141,8 @@ Cần Python 3.13, Java 17+ và Docker.
 
 ```bash
 uv sync
-cp infra/silo/.env.example infra/silo/.env && cp .env.example .env    # đặt cùng một mật khẩu dài ở cả hai file
-docker compose -f infra/silo/docker-compose.yml up -d                 # object store tại 127.0.0.1:9000 (console :9001)
-uv run steam-rec storage init                                         # tạo bucket steam-rec
+scripts/infra/up.sh            # SILO tại 127.0.0.1:9000 (console :9001), tạo bucket steam-rec; lần đầu tự sinh
+                               # infra/.env (secret, không in ra) và .env (S3_* cho lệnh chạy trên host)
 ```
 
 Thông tin đăng nhập Kaggle đọc từ `~/.kaggle/kaggle.json`, nằm ngoài repo.
@@ -191,7 +190,7 @@ configs/         base, môi trường (local / colab / demo), quy mô (smoke / d
 scripts/colab/   bootstrap và bộ chạy stage cho VM Colab
 scripts/demo/    tải / phát hành bundle demo (HF Hub)
 web/             adapter FastAPI (backend/) + giao diện Next.js 16 (frontend/)
-infra/silo/      object store tương thích S3 chạy local (Docker Compose)
+infra/          Docker Compose theo profile: SILO, Spark standalone, Airflow, web (docs/infra.md)
 tests/           unit (Spark local[2], lake giả) + integration (cần object store)
 docs/ reports/   data contract, runbook, ghi chú nghiên cứu, báo cáo EDA và benchmark
 ```

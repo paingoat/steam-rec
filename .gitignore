@@ -40,3 +40,10 @@ __pycache__/
 AGENTS.md
 .agents/
 .codex/
+
+# Docker build inputs (scripts/infra/prefetch.sh) and infra secrets
+infra/spark/jars/
+infra/spark/wheels/
+infra/.env
+!infra/.env.local
+!infra/.env.vps
