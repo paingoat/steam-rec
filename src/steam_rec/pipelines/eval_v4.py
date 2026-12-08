@@ -33,7 +33,7 @@ K = 20
 LW, LC = 50, 20
 VAL_USERS = 2000 if DRY else 20000
 COLD_SOURCES = ["cb_ext", "two_tower_cold", "pop_recent_ext"]
-V4_MODELS = ["sasrec", "ease", "cb_ext", "two_tower_cold", "pop_recent_ext", "pop_recent"]
+V4_MODELS = ["sasrec", "ease", "cb_ext", "two_tower_cold", "pop_recent_ext", "pop_recent", "ials"]
 NEW = {"cb_ext": {"w_tag": 1.0, "w_emb": 0.5}, "pop_recent_ext": {"days": 30}}
 REF = "sasrec"
 

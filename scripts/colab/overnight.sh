@@ -159,7 +159,7 @@ finish_v4() {  # report + metrics + validation hybrids, then stop the VM
 }
 
 V4ALL="v4.dry v4.targets v4.rescore v4.fit.sasrec v4.fit.ease v4.fit.cb_ext v4.fit.two_tower_cold v4.fit.pop_recent_ext
-v4.fit.pop_recent v4.report"
+v4.fit.pop_recent v4.fit.ials v4.report"
 ALL="data smoke gold train export gpu.pop_recent gpu.ease gpu.ials gpu.cb_emb gpu.sasrec gpu.two_tower refit
 eval.pop_recent eval.ease eval.ials eval.cb_emb eval.sasrec eval.two_tower evaluate report"
 declare -A FITS=([pop_recent]=10 [ease]=10 [ials]=4 [cb_emb]=10 [sasrec]=1 [two_tower]=1)

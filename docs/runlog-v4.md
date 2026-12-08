@@ -11,9 +11,9 @@ target warm; full = 100k user lõi có target bất kỳ; cold = 100k user lõi 
 val warm ≥ 0,98 × SASRec.
 
 **Phase:** `v4.dry` (2k user, 1 epoch) → `v4.targets` → `v4.rescore` (gate: tái lập đúng test A của v3) →
-`v4.fit.{sasrec, ease, cb_ext, two_tower_cold, pop_recent_ext, pop_recent}` (A + B, tham số đã chọn ở v3) →
+`v4.fit.{sasrec, ease, cb_ext, two_tower_cold, pop_recent_ext, pop_recent, ials}` (A + B, tham số đã chọn ở v3) →
 `v4.report` (hybrid + CI) → tải báo cáo, stop VM.
 
 | Thời điểm (UTC+7) | Phase | Trạng thái | Ghi chú / bước tiếp |
 |---|---|---|---|
-| 2026-12-08 | 0 — code | xong | PR #6 (infra) đã merge vào main. Nhánh `feat/eval-v4`; 9 unit test mới. Bước tiếp: xin A100. |
+| 2026-12-08 | 0 — code | xong | PR #6 (infra) đã merge vào main. Nhánh `feat/eval-v4`. 11 unit test mới, gồm end-to-end fit → rescore → report (numpy) và stage targets trên Spark. Thêm `v4.fit.ials`. Bước tiếp: xin A100. |

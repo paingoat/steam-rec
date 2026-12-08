@@ -125,3 +125,149 @@ def test_tune_hybrids_runs_and_respects_rule():
     assert all(x["warm"] >= 0.98 * t["ref_warm"] for x in t["best_per_family"].values())
     top = v4.apply_hybrid(t["selected"], c, v4.base_list(c, t["h1"]["w_ease"]))
     assert top.shape == (n, v4.K)
+
+
+# ------------------------------------------------------------------ end-to-end on a tiny synthetic lake (numpy only)
+def _e2e(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from steam_rec.models import gpu_common as gc
+    from steam_rec.pipelines import modeling_v3 as v3
+    from steam_rec.pipelines.runner import Ctx
+    from steam_rec.storage.store import LocalStore
+
+    rng = np.random.default_rng(5)
+    nu, ni, nc = 40, 8, 4
+    ctx = Ctx(cfg=None, store=LocalStore(tmp_path), run_id="t")
+    rows = [(u, int(i), 1.0, int(d), u * 100 + j) for u in range(nu)
+            for j, (i, d) in enumerate(zip(rng.choice(ni, 4, replace=False), rng.integers(0, 120, 4), strict=True))]
+    inter = pd.DataFrame(rows, columns=["user_idx", "item_idx", "confidence", "day", "review_id"])
+    fd = lambda cut: FitData(inter[inter["day"] < cut].reset_index(drop=True), nu, ni, cut)
+
+    def frame(users):
+        return pd.DataFrame({
+            "user_idx": users, "mask": [inter.loc[inter["user_idx"] == u, "item_idx"].tolist()[:1] for u in users],
+            "t_warm": [[int(rng.integers(0, ni))] if u % 3 else [] for u in users],
+            "t_cold": [[ni + int(rng.integers(0, nc))] if u % 2 else [] for u in users],
+            "in_warm": [bool(u % 3) for u in users], "in_full": [True] * len(users),
+            "in_cold": [bool(u % 2) for u in users]})
+    split = {s: v4.Split(frame(list(range(nu))), ni) for s in ("val", "test")}
+    es_test = gc.EvalSet(split["test"].users[split["test"].flags["warm"]],
+                         [split["test"].masks[i] for i in np.flatnonzero(split["test"].flags["warm"])],
+                         [split["test"].t_warm[i] for i in np.flatnonzero(split["test"].flags["warm"])])
+    d3 = SimpleNamespace(fit={"train": fd(90), "trainval": fd(120)}, eval={"val": es_test, "test": es_test},
+                         n_items=ni, hooks=lambda m: {})
+    monkeypatch.setitem(v3._DATA, "t", d3)
+    d = v4.V4Data.__new__(v4.V4Data)
+    d.ctx, d.d3, d.n_items, d.n_ext = ctx, d3, ni, ni + nc
+    d.meta = {"n_items": ni, "n_ext": ni + nc, "t_val": "2020-01-01", "t_test": "2020-02-01",
+              **{f"test_{v}_users": int(split["test"].flags[v].sum()) for v in ("warm", "full", "cold")},
+              "test_warm_targets": 1, "test_cold_targets": 1, "test_dropped_unavailable": 0}
+    d.items = pd.DataFrame({"item_idx": range(ni + nc), "tags": [["a"] if i % 2 else ["b"] for i in range(ni + nc)],
+                            "genres": [None] * (ni + nc)})
+    d.new = np.array([True, False, True, False])
+    d.unavail = {"val": np.array([3]), "test": np.array([], np.int64)}
+    d.split, d._emb = split, rng.random((ni + nc, 3)).astype(np.float32)
+    monkeypatch.setitem(v4._DATA, "t", d)
+    daily = pd.DataFrame({"item_idx": rng.integers(0, ni + nc, 200), "day": rng.integers(0, 120, 200), "n": 1})
+    p = gc.lake_path(ctx, ctx.art(v4.NS, "inputs", "daily"))
+    p.mkdir(parents=True)
+    daily.to_parquet(p / "part-0.parquet")
+    for m, params in (("ease", {"lam": 10.0}), ("pop_recent", {"days": 30})):
+        ctx.put_json(ctx.art("v3", "selection", f"{m}.json"), {"params": params, "key": "k", "extra": {}})
+    monkeypatch.setattr(v4, "REF", "ease")
+    monkeypatch.setattr(v4, "V4_MODELS", ["ease", "cb_ext", "pop_recent_ext", "pop_recent"])
+    return ctx, d, es_test
+
+
+def test_e2e_fit_rescore_report(tmp_path, monkeypatch):
+    from steam_rec.pipelines import modeling_v3 as v3
+
+    ctx, d, es = _e2e(tmp_path, monkeypatch)
+    for m in ("ease", "cb_ext", "pop_recent_ext", "pop_recent"):
+        res = v4.run_v4_fit(ctx, m)
+        assert set(res) == {"A", "B"}
+    for proto, splits in (("A", ("val", "test")), ("B", ("test",))):
+        for s in splits:
+            c = v4.load_cand(ctx, v4._cand_key(ctx, "cb_ext", proto, s))
+            assert (c["c_items"][c["c_items"] >= 0] >= d.n_items).all()
+            if s == "val":
+                assert (d.n_items + 3) not in c["c_items"]        # unavailable at the val cut-off
+    assert "c_items" not in v4.load_cand(ctx, v4._cand_key(ctx, "ease", "A", "test"))
+    # resume: a second call must not refit
+    assert v4.run_v4_fit(ctx, "ease")["A"] == ctx.get_json(ctx.art(v4.NS, "fit", "ease_A.json"))["test"]
+
+    # rescore gate: v3 top-K written from the same model must reproduce its v3 test A exactly
+    from steam_rec.models import pop_recent
+    from steam_rec.models.gpu_common import metrics_np, recommend
+
+    top = recommend(pop_recent.fit(d.d3.fit["train"], {"days": 30}), es, 20)
+    v3.put_npy(ctx.store, ctx.art("v3", "topk", "pop_recent_k_testA.npy"), top)
+    ctx.put_json(ctx.art("v3", "test", "pop_recent.json"), {"A": metrics_np(top, es.targets, [20], d.n_items)})
+    monkeypatch.setattr(v3, "GPU_MODELS", ["pop_recent"])
+    gate = v4.run_v4_rescore(ctx)
+    assert gate["all_match_v3"] and gate["missing_in_v4"] == 0 and gate["warm_targets_equal"] == 1.0
+
+    out = v4.run_v4_report(ctx)
+    assert "ease" in out["systems"] and "★ production" in out["systems"]
+    md = ctx.store.get_text(ctx.art(v4.NS, "report", "benchmark_v4.md"))
+    assert "Protocol B" in md and "cold-new" in md
+    met = ctx.get_json(ctx.art(v4.NS, "report", "metrics.json"))
+    r = met["A"]["ease"]
+    assert r["cold_ndcg@20"]["mean"] == 0.0                     # CF never recommends cold items
+    assert r["cold_exposure"] == 0.0
+    assert met["A"]["cb_ext"]["cold_exposure"] > 0
+    ci = met["A"]["pop_recent_ext"]["full_ndcg@20"]
+    assert ci["lo"] <= ci["mean"] <= ci["hi"]
+
+
+def test_targets_stage_spark(spark, tmp_path):
+    """v4-targets on a hand-made lake: cold index, availability, new/tail, views, masks."""
+    from datetime import date
+    from types import SimpleNamespace
+
+    from steam_rec.pipelines.runner import Ctx
+    from steam_rec.storage.store import LocalStore
+
+    cfg = SimpleNamespace(split=SimpleNamespace(t_val="2022-09-01", t_test="2022-11-01"),
+                          eval=SimpleNamespace(max_eval_users=100), scale=SimpleNamespace(sample_seed=42),
+                          dataset=SimpleNamespace(version=28))
+    ctx = Ctx(cfg=cfg, store=LocalStore(tmp_path), run_id="t", _spark=spark)
+    D = date.fromisoformat
+    spark.createDataFrame([(i, 100 + i) for i in range(4)], "item_idx int, app_id int").write.parquet(
+        ctx.uri(ctx.gold("id_map_items")))
+    spark.createDataFrame([(0, 1), (1, 2), (2, 3)], "user_idx int, user_id long").write.parquet(
+        ctx.uri(ctx.gold("id_map_users")))
+    cat = [(a, D("2020-01-01"), f"g{a}", ["rpg"], "d") for a in (100, 101, 102, 103)]
+    cat += [(200, D("2020-01-01"), "tail", ["rpg"], "d"), (201, D("2022-10-15"), "new", ["fps"], "d"),
+            (202, D("2023-01-01"), "future", ["fps"], "d")]
+    spark.createDataFrame(cat, "app_id int, date_release date, title string, tags array<string>, description string"
+                          ).write.parquet(ctx.uri(ctx.silver("game_catalog")))
+    recs = [(1, 100, D("2022-08-01"), True), (1, 200, D("2022-05-01"), True), (1, 101, D("2022-11-05"), True),
+            (1, 201, D("2022-11-10"), True), (1, 202, D("2023-02-01"), True), (1, 103, D("2022-11-06"), False),
+            (2, 102, D("2022-09-10"), True), (2, 201, D("2022-10-20"), True), (2, 200, D("2022-12-01"), True),
+            (3, 100, D("2022-11-02"), True), (4, 101, D("2022-11-03"), True)]
+    spark.createDataFrame(recs, "user_id long, app_id int, date date, is_recommended boolean").write.parquet(
+        ctx.uri(ctx.silver("recommendations")))
+
+    st = v4.run_v4_targets(ctx)
+    assert st["n_items"] == 4 and st["n_ext"] == 6               # 202 released after t_test: not a candidate
+    items = gc_read(ctx, ctx.art(v4.NS, "inputs", "items")).set_index("app_id")
+    assert items.loc[200, "item_idx"] == 4 and items.loc[201, "item_idx"] == 5
+    assert not items.loc[200, "new"] and items.loc[201, "new"]  # 200 had a train positive -> tail
+    assert st["val_dropped_unavailable"] == 1                    # 201 released after t_val
+    ev = gc_read(ctx, ctx.art(v4.NS, "inputs", "eval_test")).set_index("user_idx")
+    assert list(ev.loc[0, "t_warm"]) == [1] and list(ev.loc[0, "t_cold"]) == [5]
+    assert list(ev.loc[1, "t_warm"]) == [] and list(ev.loc[1, "t_cold"]) == [4]
+    assert sorted(ev.loc[0, "mask"]) == [0, 4]                   # cold tail item reviewed in train is masked
+    assert ev["in_warm"].to_dict() == {0: True, 1: False, 2: True}
+    assert ev["in_cold"].to_dict() == {0: True, 1: True, 2: False}
+    assert ev["in_full"].all()
+    val = gc_read(ctx, ctx.art(v4.NS, "inputs", "eval_val")).set_index("user_idx")
+    assert list(val.index) == [1] and list(val.loc[1, "t_warm"]) == [2] and list(val.loc[1, "t_cold"]) == []
+
+
+def gc_read(ctx, key):
+    from steam_rec.models.gpu_common import read_parquet
+
+    return read_parquet(ctx, key)
