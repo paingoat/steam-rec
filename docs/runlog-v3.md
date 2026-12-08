@@ -40,3 +40,30 @@ orchestrator), rồi chạy lại `scripts/colab/overnight.sh` — nó tiếp t�
 | CB TF-IDF (v2) | 0.0440 | 0.0196 | 0.0460 | 0.0205 |
 
 Sự cố trong đêm: A100 hết máy ~2 giờ (503, có máy ở lượt 12/20); checkpoint Silver/Gold không chạy do tên thư mục bị mã hoá URL (đã sửa); orchestrator báo nhầm `incomplete` (đã sửa). `implicit` không có CUDA trên Colab → iALS chạy CPU.
+
+## Xuất top-K cho nhánh streaming (Kafka)
+
+Bundle demo v2 không dùng được cho hit-rate: `run_recommend` che mọi game user đã review, kể cả review giai đoạn test
+(0 hit / 199.229 review tích cực của replay). v3 chỉ lưu top-K protocol A. Stage mới xuất top-20 **protocol B**
+(refit train+val, mask trước 2022-11-01) cho 100k user test: `stream-topk` (sasrec, ease, pop_recent),
+`stream-als` (Spark ALS r32), `stream-bundle` → `artifacts/<run>/stream/`. Chạy:
+`PHASES="stream.sasrec stream.ease stream.pop_recent stream.als stream.bundle" scripts/colab/overnight.sh`, rồi
+`verify_stream.py` → `publish_stream.py` (HF `replay/`). Đồng nghiệp lấy bằng `fetch_stream.py`.
+
+| Thời điểm (UTC+7) | Phase | Trạng thái | Ghi chú / bước tiếp |
+|---|---|---|---|
+| 2026-12-08 | stream — code | xong | Stage + script + test. Bước tiếp: chạy trên Colab (profile quan, A100). |
+| 2026-12-08 11:47 | stream — Colab | **xong** | A100 có ở lượt 5 (503 ×4; nghỉ giữa lượt rút còn 60 s qua `VM_SLEEP`). Drive auth do chủ dự án bấm. sasrec 9 phút, ease 6, pop_recent 0.5, Spark ALS 21 (refit) + 0.2 (top-K), bundle 0.5. VM đã stop. CU **5.5**. R@20 khớp benchmark B tuyệt đối cho cả 4 mô hình. |
+| 2026-12-08 | stream — HF | **xong** | `verify_stream.py` ok, đã publish vào HF `replay/` (topk 9.8 MB, catalog 1.2 MB); `fetch_stream.py` tải ẩn danh, SHA khớp. |
+
+Hit-rate tham chiếu trên replay (160.151 review tích cực của 100k user; theo từng review):
+
+| Mô hình | hit-rate | R@20 test B |
+|---|---|---|
+| **SASRec** | **0.1810** | 0.2187 |
+| EASE | 0.1401 | 0.1579 |
+| Spark ALS | 0.1141 | 0.1303 |
+| pop_recent | 0.1131 | 0.1456 |
+
+Theo tuần không giảm rõ rệt (SASRec 0.15–0.21). Tuần 21/11 (Steam Autumn Sale) có 51.773 review (≈4× tuần thường),
+SASRec 0.209 và pop_recent 0.164 (gấp đôi tuần thường): gợi ý theo độ phổ biến gần đây trúng hơn khi có sự kiện.

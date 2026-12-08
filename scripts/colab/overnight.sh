@@ -42,7 +42,7 @@ ensure_vm() {
         { handoff "VM created ($COLAB_GPU ${hm:-standard}) at round $i"; return 0; }
       log "new $COLAB_GPU ${hm:-standard} failed (round $i/$rounds)"
     done
-    (( i < rounds )) && sleep 300
+    (( i < rounds )) && sleep "${VM_SLEEP:-300}"   # VM_SLEEP: pause between rounds (each 503 already takes ~3 min)
   done
   handoff "no $COLAB_GPU after ${VM_ROUNDS:-20} rounds: not running tonight"; exit 5
 }
@@ -133,6 +133,16 @@ finish() {
   sleep 5; vm_alive && handoff "⚠️ session still listed after stop" || handoff "🏁 all phases done, VM stopped. Report: reports/benchmark_v3.md"
 }
 
+finish_stream() {  # files for HF (scripts/demo/verify_stream.py, publish_stream.py), then stop the VM
+  local A="/content/work/lake/artifacts/$RID/stream" D="data/inbox/stream/$RID"
+  mkdir -p "$D"
+  for f in topk_stream.parquet catalog.parquet stream_manifest.json; do
+    c download -s "$COLAB_SESS" "$A/$f" "$D/$f" < /dev/null >> "$OVL" 2>&1 || handoff "⚠️ download $f failed"
+  done
+  c stop -s "$COLAB_SESS" < /dev/null >> "$OVL" 2>&1
+  sleep 5; vm_alive && handoff "⚠️ session still listed after stop" || handoff "🏁 stream export done, VM stopped: $D"
+}
+
 ALL="data smoke gold train export gpu.pop_recent gpu.ease gpu.ials gpu.cb_emb gpu.sasrec gpu.two_tower refit
 eval.pop_recent eval.ease eval.ials eval.cb_emb eval.sasrec eval.two_tower evaluate report"
 declare -A FITS=([pop_recent]=10 [ease]=10 [ials]=4 [cb_emb]=10 [sasrec]=1 [two_tower]=1)
@@ -151,6 +161,10 @@ for ph in ${PHASES:-$ALL}; do
     refit)  run_phase refit 4200 1 STAGES=refit SCALE=full RUN_ID="$RID" ;;
     evaluate) run_phase evaluate 2400 1 STAGES=evaluate SCALE=full RUN_ID="$RID" ;;
     report) run_phase report 2400 1 STAGES=report-v3,export SCALE=full RUN_ID="$RID" && finish ;;
+    # Kafka stream export (not in ALL): PHASES="stream.sasrec stream.ease stream.pop_recent stream.als stream.bundle"
+    stream.als)    run_phase "$ph" 4200 1 STAGES=stream-als SCALE=full RUN_ID="$RID" ;;
+    stream.bundle) run_phase "$ph" 2400 1 STAGES=stream-bundle SCALE=full RUN_ID="$RID" && finish_stream ;;
+    stream.*) m=${ph#stream.}; run_phase "$ph" 2400 1 STAGES=stream-topk MODELS="$m" SCALE=full RUN_ID="$RID" ;;
     *) log "unknown phase $ph"; exit 2 ;;
   esac
 done

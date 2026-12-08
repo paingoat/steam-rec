@@ -96,3 +96,45 @@ def test_recommend_and_eval_subset():
     assert items.tolist() == [[1, 2, 3]] * 5
     assert gc.metrics_np(items, es.targets, [3], 5)["recall@3"] == 1.0
     assert len(es.subset(3).users) == 3
+
+
+def test_topk_frame_maps_ids_and_drops_pad():
+    from steam_rec.pipelines.modeling_v3 import _topk_frame
+
+    items = np.array([[2, 0, -1], [1, -1, -1]], np.int32)
+    df = _topk_frame(np.array([1, 0]), items, pd.Series([100, 101], index=[0, 1]),
+                     pd.Series([730, 440, 570], index=[0, 1, 2]), "sasrec")
+    assert df.to_dict("list") == {"user_id": [101, 101, 100], "app_id": [570, 730, 440], "rank": [1, 2, 1],
+                                  "model": ["sasrec"] * 3}
+    assert df["user_id"].dtype == np.int64 and df["app_id"].dtype == np.int32 and df["rank"].dtype == np.int16
+    with pytest.raises(KeyError):          # an id missing from the map must fail, never be silently dropped
+        _topk_frame(np.array([5]), items[:1], pd.Series([1], index=[0]), pd.Series([1, 2, 3]), "x")
+
+
+def test_align_spark_rows_to_eval_users():
+    from steam_rec.pipelines.modeling_v3 import _align
+
+    out = _align(np.array([3, 7, 9], np.int32), [9, 3], [[4, 5], [1]], 3)
+    assert out.tolist() == [[1, -1, -1], [-1, -1, -1], [4, 5, -1]]
+
+
+def test_refit_topk_uses_trainval_and_test_mask(monkeypatch):
+    from types import SimpleNamespace
+
+    from steam_rec.pipelines import modeling_v3 as v3
+
+    # item 1 is popular only in val (day 98-99): visible to the refit (train+val), item 4 in train only
+    train = _fd([(0, 4, 1.0, 10, 1), (1, 4, 1.0, 11, 2)], cutoff=90)
+    trainval = _fd([(0, 4, 1.0, 10, 1), (1, 4, 1.0, 11, 2), (0, 1, 1.0, 98, 3), (1, 1, 1.0, 98, 4),
+                    (2, 1, 1.0, 99, 5)])
+    es = gc.EvalSet(np.array([0, 2], np.int32), [np.array([4]), np.array([], np.int64)],
+                    [np.array([1]), np.array([4])])
+    data = SimpleNamespace(fit={"train": train, "trainval": trainval}, eval={"test": es}, n_items=5,
+                           hooks=lambda m: {})
+    ctx = SimpleNamespace(run_id="t", cfg=SimpleNamespace(eval=SimpleNamespace(k_values=[2])))
+    monkeypatch.setitem(v3._DATA, "t", data)
+    items, met, _ = v3._refit_topk(ctx, "pop_recent", {"params": {"days": 30}})
+    assert items[:, 0].tolist() == [1, 1]           # recent (val) popularity wins after the refit
+    assert 4 not in items[0].tolist()               # user 0 reviewed item 4 before t_test -> masked
+    assert items[1].tolist()[:2] == [1, 4]
+    assert met["recall@2"] == 1.0 and met["users"] == 2
