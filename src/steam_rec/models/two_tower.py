@@ -1,7 +1,11 @@
 """Two-Tower retrieval. Item tower: id embedding + linear projection of content (MiniLM item embedding, if
 available), L2-normalised. User tower: MLP over the mean of the item-tower vectors of the user's history
 (last `maxlen` positives), L2-normalised. Training: per user one random history item is the target, the rest
-is the input; in-batch softmax with temperature and logQ (item frequency) correction, duplicate targets masked."""
+is the input; in-batch softmax with temperature and logQ (item frequency) correction, duplicate targets masked.
+
+v4 (cold items): `id_dropout` > 0 zeroes the id embedding of an item occurrence with that probability while training,
+so the content path alone must place items well; `hooks['emb_cold']` (content of items outside the index) appends
+content-only vectors after the n_items indexed items, so the scorer returns [B, n_items + n_cold]."""
 
 from __future__ import annotations
 
@@ -11,7 +15,7 @@ from steam_rec.models.gpu_common import FitData
 from steam_rec.models.seq_common import train_loop
 
 
-def _net(n_items: int, d: int, content):
+def _net(n_items: int, d: int, content, p_drop: float = 0.0, content_cold=None):
     import torch
     from torch import nn
 
@@ -27,13 +31,24 @@ def _net(n_items: int, d: int, content):
             else:
                 self.content = None
             self.mlp = nn.Sequential(nn.Linear(d, 2 * d), nn.GELU(), nn.Linear(2 * d, d))
+            self.p_drop = float(p_drop)
+            if content_cold is not None and self.content is not None:
+                self.register_buffer("content_cold", torch.as_tensor(np.asarray(content_cold, np.float32)))
+            else:
+                self.content_cold = None
 
         def items(self, idx=None):
             w = self.item.weight if idx is None else self.item(idx)
+            if self.p_drop > 0 and self.training and idx is not None:
+                keep = (torch.rand(w.shape[:-1], device=w.device) >= self.p_drop).unsqueeze(-1)
+                w = w * keep.to(w.dtype)
             if self.content is not None:
                 c = self.content if idx is None else self.content[idx]
                 w = w + self.proj(c)
             return nn.functional.normalize(w, dim=-1)
+
+        def cold_items(self):
+            return nn.functional.normalize(self.proj(self.content_cold), dim=-1)
 
         def users(self, hist):                         # hist [B, L] item+1, 0 pad
             m = (hist > 0).float().unsqueeze(-1)
@@ -56,7 +71,8 @@ def fit(fd: FitData, params: dict, hooks: dict):
     seq_t, lens_t = torch.as_tensor(seq, device=dev), torch.as_tensor(lens, device=dev)
     freq = np.bincount(fd.inter["item_idx"].to_numpy(), minlength=fd.n_items).astype(np.float64) + 1.0
     logq = torch.as_tensor(np.log(np.concatenate([[1.0], freq / freq.sum()])), device=dev, dtype=torch.float32)
-    net = _net(fd.n_items, d, hooks.get("emb") if params.get("content", True) else None).to(dev)
+    net = _net(fd.n_items, d, hooks.get("emb") if params.get("content", True) else None,
+               float(params.get("id_dropout", 0.0)), hooks.get("emb_cold")).to(dev)
     opt = torch.optim.AdamW(net.parameters(), lr=float(params.get("lr", 1e-3)))
     bs = int(params.get("batch", 4096))
     rng = np.random.default_rng(42)
@@ -91,6 +107,8 @@ def fit(fd: FitData, params: dict, hooks: dict):
     def make_scorer():
         with torch.no_grad():
             items = net.items()[1:].float()
+            if net.content_cold is not None:
+                items = torch.cat([items, net.cold_items().float()])
 
         @torch.no_grad()
         def score(uu):

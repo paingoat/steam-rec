@@ -1,0 +1,19 @@
+# Runlog v4 — warm-only / full / cold-only, CI 95%, hybrid cho production
+
+Chạy trên lake của run v3 `20261207T160150Z-1aed5df-v3full` (Silver/Gold/`models/` khôi phục từ Drive, không
+ingest lại). Code: `src/steam_rec/pipelines/eval_v4.py`. Orchestrator: `VER=v4 scripts/colab/overnight.sh` (state
+`.local/v4/`, session `steam-rec-v4`, profile quan, A100 thường, trần 40 CU).
+
+**Định nghĩa (chốt trước khi xem test):** item lạnh = game catalog ngoài item lõi, có trước mốc cắt (min(ngày phát
+hành, review đầu)); `new` = chưa có review tích cực trước t_val, còn lại `tail`. View: warm = đúng 100k user v3,
+target warm; full = 100k user lõi có target bất kỳ; cold = 100k user lõi có target lạnh. CI: Poisson bootstrap
+1000 lần theo user; Δ = paired bootstrap so với SASRec. Hybrid chọn trên val A: max val full ndcg@20 với điều kiện
+val warm ≥ 0,98 × SASRec.
+
+**Phase:** `v4.dry` (2k user, 1 epoch) → `v4.targets` → `v4.rescore` (gate: tái lập đúng test A của v3) →
+`v4.fit.{sasrec, ease, cb_ext, two_tower_cold, pop_recent_ext, pop_recent}` (A + B, tham số đã chọn ở v3) →
+`v4.report` (hybrid + CI) → tải báo cáo, stop VM.
+
+| Thời điểm (UTC+7) | Phase | Trạng thái | Ghi chú / bước tiếp |
+|---|---|---|---|
+| 2026-12-08 | 0 — code | xong | PR #6 (infra) đã merge vào main. Nhánh `feat/eval-v4`; 9 unit test mới. Bước tiếp: xin A100. |
