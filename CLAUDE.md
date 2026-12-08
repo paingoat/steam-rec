@@ -31,7 +31,7 @@ dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute t
   `airflow` (kèm spark), `web`, `client` (driver tạm thời). Tên service, cổng, network ngoài `steam-rec-net`: theo
   `docs/infra-contract.md`, file này giống hệt trên nhánh `stream/kafka`; đổi thì cherry-pick sang cả hai nhánh.
 - Luôn bật bằng `scripts/infra/up.sh [--env-file infra/.env.local|.env.vps] <profile...>`: script tự tính tổng
-  `mem_limit` so với RAM trống. **Không bật mọi profile cùng lúc ở local** (khoảng 5,7 GB).
+  `mem_limit` so với RAM trống. **Không bật mọi profile cùng lúc ở local** (khoảng 7 GB; riêng `airflow` gồm spark khoảng 5,7 GB).
 - `guard.sh` **không** giới hạn được container. Với container, `mem_limit = memswap_limit` trong compose là lớp bảo
   vệ chính; heap JVM phải nhỏ hơn limit (`tests/unit/test_infra_sizes.py`).
 - Kích thước chỉ đổi trong `infra/.env.local` / `infra/.env.vps`. Secret ở `infra/.env` (gitignored, `up.sh` tự

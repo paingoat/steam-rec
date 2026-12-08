@@ -23,11 +23,11 @@ dùng chung với nhánh streaming (Kafka) nằm ở [`docs/infra-contract.md`](
 
 | Profile | Service | `mem_limit` (`.env.local`) | UI (host) |
 |---|---|---|---|
-| (mặc định) | `silo`, `silo-init` (tạo bucket rồi thoát) | 512m (+128m lúc init) | console 127.0.0.1:9001 |
-| `spark` | `spark-master`, `spark-worker-1`, `spark-worker-2` (mỗi worker 1 core) | 384m + 2 × 1024m | master 127.0.0.1:8080, worker :8081 / :8082 |
-| `airflow` | `airflow-db` (Postgres), `airflow` (api-server, scheduler, dag-processor, triggerer và driver Spark). Kéo theo cả `spark` | 192m + 1792m | Airflow 127.0.0.1:8088, driver :4040 |
+| (mặc định) | `silo`, `silo-init` (tạo 2 bucket rồi ngủ, khoảng 2 MB) | 512m + 32m | console 127.0.0.1:9001 |
+| `spark` | `spark-master`, `spark-worker-1`, `spark-worker-2` (mỗi worker 1 core) | 320m + 2 × 1280m | master 127.0.0.1:8080, worker :8081 / :8082 |
+| `airflow` | `airflow-db` (Postgres), `airflow` (api-server, scheduler, dag-processor, triggerer và driver Spark). Kéo theo cả `spark` | 192m + 2048m | Airflow 127.0.0.1:8088, driver :4040 |
 | `web` | `web-backend` (FastAPI, đọc `data/lake`, env `demo`), `web-frontend` (Next.js) | 768m + 384m | 127.0.0.1:3000, API :8000 |
-| `client` | `spark-client`: driver một lần, chạy qua `scripts/infra/run.sh` | 1024m | driver 127.0.0.1:4041 |
+| `client` | `spark-client`: driver một lần, chạy qua `scripts/infra/run.sh` | 1152m | driver 127.0.0.1:4041 |
 
 Ba image tự build:
 
@@ -59,24 +59,34 @@ scripts/infra/up.sh --build web             # web demo riêng (cần bundle demo
 
 ### RAM: không bật mọi profile cùng lúc
 
-- Laptop có 16 GB nhưng thường chỉ còn khoảng 5 GB trống. Bật cả bốn profile cần khoảng 5,7 GB `mem_limit`, nên
+- Laptop có 16 GB nhưng thường chỉ còn khoảng 5 GB trống. Bật cả bốn profile cần khoảng 7,1 GB `mem_limit`, nên
   `up.sh` từ chối.
 - Tổ hợp gợi ý:
-  - `spark`: chụp UI và chạy pipeline fixture, khoảng 2,5 GB;
-  - `airflow` (gồm cả spark): chạy DAG, khoảng 4,5 GB;
-  - `web`: chạy riêng, khoảng 1,2 GB.
+  - `spark`: chụp UI và chạy pipeline fixture, khoảng 3,4 GB (+1,1 GB khi có driver `run.sh`);
+  - `airflow` (gồm cả spark): chạy DAG, khoảng 5,7 GB. Cần đóng bớt ứng dụng nếu RAM trống ít hơn;
+  - `web`: chạy riêng, khoảng 1,7 GB.
 - **`mem_limit` là lớp bảo vệ chính.** Mọi service có `mem_limit = memswap_limit` (container không lấn sang swap
   của máy). `scripts/local/guard.sh` **không** giới hạn được container, vì Docker daemon chạy chúng ngoài cgroup
   của nó. `guard.sh` chỉ dùng cho tiến trình chạy trên host (pytest…).
-- **`up.sh`** cộng `mem_limit` của các service sắp bật (bỏ qua container đang chạy), thêm 512 MiB dự phòng, rồi so
+- **`up.sh`** cộng `mem_limit` của các service sắp bật (bỏ qua container đang chạy), thêm 256 MiB dự phòng (`mem_limit` vốn đã là cận trên), rồi so
   với `MemAvailable`. Thiếu thì từ chối và in bảng RAM từng service.
 - **Heap JVM nhỏ hơn `mem_limit`**, chừa chỗ cho off-heap, metaspace và Python worker:
 
   | Container | Limit | Gồm |
   |---|---|---|
-  | worker | 1024m | daemon 128m + executor 512m (Spark yêu cầu tối thiểu 450m; + off-heap khoảng 160m) + Python worker khoảng 192m (không dùng `spark.executor.pyspark.memory`: Spark áp nó thành RLIMIT_AS, giới hạn bộ nhớ ảo, nên `import pandas` lỗi `MemoryError`) |
-  | master | 384m | daemon 128m |
-  | airflow | 1792m | các thành phần Airflow (khoảng 1 GB) + driver 512m |
+  | worker | 1280m | daemon 128m + executor 512m (Spark yêu cầu tối thiểu 450m; + off-heap khoảng 250m) + Python worker khoảng 192m (không dùng `spark.executor.pyspark.memory`: Spark áp nó thành RLIMIT_AS, giới hạn bộ nhớ ảo, nên `import pandas` lỗi `MemoryError`) |
+  | master | 320m | daemon 128m |
+  | airflow | 2048m | các thành phần Airflow (khoảng 1 GB) + driver (JVM 512m + Python, khoảng 0,95 GB) |
+
+  Đo thật trên fixture (2026-12-08, `docker stats`, đỉnh), lần chạy từ đầu `fx-demo2` mất khoảng 2 phút và không
+  có OOM:
+
+  | Container | Đỉnh | Limit |
+  |---|---|---|
+  | `spark-worker-1/2` | 1138 MiB | 1280m. Bản 1024m đầu tiên bị OOM-kill một lần; Spark tự chạy lại task |
+  | `spark-client` (driver) | 951 MiB | 1152m |
+  | `spark-master` | 220 MiB | 320m |
+  | `silo` | 322 MiB | 512m |
 
   Test `tests/unit/test_infra_sizes.py` kiểm tra các ràng buộc này cho cả `.env.local` lẫn `.env.vps`.
 

@@ -15,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 ENV = ROOT / "infra" / ".env"
-RESERVE_MB = 512
+RESERVE_MB = 256  # mem_limits are already upper bounds (measured use is ~15-25% below)
 UNITS = {"": 1, "b": 1, "k": 2**10, "kb": 2**10, "m": 2**20, "mb": 2**20, "g": 2**30, "gb": 2**30}
 
 

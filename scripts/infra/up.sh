@@ -2,7 +2,7 @@
 # up.sh [--env-file infra/.env.local|infra/.env.vps] [--build] [profile...]
 #   (no profile) silo   |   spark   |   airflow (= silo + spark + airflow)   |   web
 # Creates the shared network, completes infra/.env (secrets, never printed), refuses to start when the sum of
-# mem_limit of the services to start (+512 MiB) exceeds MemAvailable, then `docker compose up -d --wait`.
+# mem_limit of the services to start (+256 MiB) exceeds MemAvailable, then `docker compose up -d --wait`.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 ENV_FILE="$ROOT/infra/.env.local" BUILD=()

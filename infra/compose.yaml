@@ -62,8 +62,8 @@ services:
       test: ["CMD-SHELL", "test -f /tmp/bucket-ok"]
       interval: 3s
       retries: 20
-    mem_limit: 128m
-    memswap_limit: 128m
+    mem_limit: 32m
+    memswap_limit: 32m
     restart: unless-stopped
 
   # ---------------------------------------------------------------- spark: standalone cluster
