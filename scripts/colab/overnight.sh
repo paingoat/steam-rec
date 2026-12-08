@@ -42,7 +42,7 @@ ensure_vm() {
         { handoff "VM created ($COLAB_GPU ${hm:-standard}) at round $i"; return 0; }
       log "new $COLAB_GPU ${hm:-standard} failed (round $i/$rounds)"
     done
-    (( i < rounds )) && sleep 300
+    (( i < rounds )) && sleep "${VM_SLEEP:-300}"   # VM_SLEEP: pause between rounds (each 503 already takes ~3 min)
   done
   handoff "no $COLAB_GPU after ${VM_ROUNDS:-20} rounds: not running tonight"; exit 5
 }
