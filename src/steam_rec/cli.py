@@ -84,7 +84,8 @@ def eda_time_cmd(env: str = EnvOpt, scale: str = typer.Option("full", "--scale")
     typer.echo(json.dumps([{k: c[k] for k in ("t_val", "t_test", "core_users")} for c in rep["candidates"]]))
 
 
-STAGES = ["silver", "gold", "train", "evaluate", "recommend", "export-inputs", "refit"]
+STAGES = ["silver", "gold", "train", "evaluate", "recommend", "export-inputs", "refit", "stream-als",
+          "stream-bundle"]
 StagesArg = typer.Argument(..., help=f"one or more of {STAGES} or 'all'")
 
 
@@ -104,7 +105,8 @@ def _stage_fn(name: str):
 
     return {"silver": silver.run_silver, "gold": gold.run_gold, "train": modeling.run_train,
             "evaluate": modeling.run_evaluate, "recommend": modeling.run_recommend,
-            "export-inputs": modeling_v3.run_export_inputs, "refit": modeling_v3.run_refit}[name]
+            "export-inputs": modeling_v3.run_export_inputs, "refit": modeling_v3.run_refit,
+            "stream-als": modeling_v3.run_stream_als, "stream-bundle": modeling_v3.run_stream_bundle}[name]
 
 
 @app.command("run")

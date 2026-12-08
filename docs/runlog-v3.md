@@ -40,3 +40,16 @@ orchestrator), rồi chạy lại `scripts/colab/overnight.sh` — nó tiếp t�
 | CB TF-IDF (v2) | 0.0440 | 0.0196 | 0.0460 | 0.0205 |
 
 Sự cố trong đêm: A100 hết máy ~2 giờ (503, có máy ở lượt 12/20); checkpoint Silver/Gold không chạy do tên thư mục bị mã hoá URL (đã sửa); orchestrator báo nhầm `incomplete` (đã sửa). `implicit` không có CUDA trên Colab → iALS chạy CPU.
+
+## Xuất top-K cho nhánh streaming (Kafka)
+
+Bundle demo v2 không dùng được cho hit-rate: `run_recommend` che mọi game user đã review, kể cả review giai đoạn test
+(0 hit / 199.229 review tích cực của replay). v3 chỉ lưu top-K protocol A. Stage mới xuất top-20 **protocol B**
+(refit train+val, mask trước 2022-11-01) cho 100k user test: `stream-topk` (sasrec, ease, pop_recent),
+`stream-als` (Spark ALS r32), `stream-bundle` → `artifacts/<run>/stream/`. Chạy:
+`PHASES="stream.sasrec stream.ease stream.pop_recent stream.als stream.bundle" scripts/colab/overnight.sh`, rồi
+`verify_stream.py` → `publish_stream.py` (HF `replay/`). Đồng nghiệp lấy bằng `fetch_stream.py`.
+
+| Thời điểm (UTC+7) | Phase | Trạng thái | Ghi chú / bước tiếp |
+|---|---|---|---|
+| 2026-12-08 | stream — code | xong | Stage + script + test. Bước tiếp: chạy trên Colab (profile quan, A100). |
