@@ -2,7 +2,8 @@
 #   colab exec -s steam-rec-mvp --timeout 5400 --env STAGES=silver,gold --env SCALE=full --env RUN_ID=<id> \
 #       -f scripts/colab/run_stage.py
 # Env: STAGES (comma list incl. 'ingest', 'game-meta', 'steamspy', 'eda-time', 'export', and v3:
-#      'export-inputs', 'train-gpu', 'evaluate-v3', 'refit', 'report-v3'), SCALE, MODELS (v3 GPU stages),
+#      'export-inputs', 'train-gpu', 'evaluate-v3', 'refit', 'report-v3', and the Kafka stream export:
+#      'stream-topk' (GPU, MODELS), 'stream-als', 'stream-bundle'), SCALE, MODELS (v3 GPU stages),
 #      RUN_ID (required except for ingest/game-meta/steamspy/eda-time), PHASE (name of the status file).
 # Status: /content/work/status/<PHASE>.json = running|done|failed (+pid), read by scripts/colab/overnight.sh to
 # tell "client died but the cell is still running" from "kernel died".
@@ -126,7 +127,7 @@ def checkpoint(rid):
 from steam_rec.cli import _ctx, _stage_fn
 from steam_rec.pipelines.runner import run_stage
 
-GPU_STAGES = {"train-gpu": "run_train_gpu", "evaluate-v3": "run_evaluate_v3"}
+GPU_STAGES = {"train-gpu": "run_train_gpu", "evaluate-v3": "run_evaluate_v3", "stream-topk": "run_stream_topk"}
 status("running", stages=STAGES)
 failed = []
 def main():
