@@ -1,0 +1,12 @@
+# SASRec over chronological train positives. Early stopping on validation NDCG (20k-user subset).
+maxlen: 50
+blocks: 2
+heads: 2
+dropout: 0.2
+lr: 0.001
+batch: 512
+n_neg: 256
+max_epochs: 10
+patience: 2
+max_minutes: 40
+grid: {d: [64, 128]}

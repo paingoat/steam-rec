@@ -1,0 +1,39 @@
+{
+  "_protocol": "B: refit on train+val, history train+val, scored on test once",
+  "popularity": {
+    "users": 100000,
+    "targets_per_user": 1.45656,
+    "recall@10": 0.034052,
+    "ndcg@10": 0.017798,
+    "eligible_user_coverage@10": 1.0,
+    "recall@20": 0.056394,
+    "ndcg@20": 0.023733,
+    "eligible_user_coverage@20": 1.0,
+    "catalog_coverage@10": 0.000977,
+    "catalog_coverage@20": 0.001791
+  },
+  "cb": {
+    "users": 100000,
+    "targets_per_user": 1.45656,
+    "recall@10": 0.028956,
+    "ndcg@10": 0.015921,
+    "eligible_user_coverage@10": 1.0,
+    "recall@20": 0.045963,
+    "ndcg@20": 0.020491,
+    "eligible_user_coverage@20": 1.0,
+    "catalog_coverage@10": 0.511444,
+    "catalog_coverage@20": 0.653394
+  },
+  "als": {
+    "users": 100000,
+    "targets_per_user": 1.45656,
+    "recall@10": 0.082593,
+    "ndcg@10": 0.045252,
+    "eligible_user_coverage@10": 1.0,
+    "recall@20": 0.130297,
+    "ndcg@20": 0.0581,
+    "eligible_user_coverage@20": 1.0,
+    "catalog_coverage@10": 0.021618,
+    "catalog_coverage@20": 0.025948
+  }
+}

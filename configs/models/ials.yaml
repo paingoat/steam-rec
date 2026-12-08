@@ -1,0 +1,3 @@
+# iALS (implicit library; GPU if its CUDA build loads, else CPU threads). Same confidence as Spark ALS.
+iterations: 15
+grid: {factors: [64, 128], alpha: [5.0, 20.0], reg: [0.01, 0.1]}

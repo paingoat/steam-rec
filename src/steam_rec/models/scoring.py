@@ -21,15 +21,17 @@ OUT_SCHEMA = StructType([
 ])
 
 
-def user_inputs(ctx: Ctx, users: DataFrame, cutoff_date: str | None) -> DataFrame:
+def user_inputs(ctx: Ctx, users: DataFrame, cutoff_date: str | None,
+                hist_splits: tuple[str, ...] = ("train",)) -> DataFrame:
     """users: user_idx. Global temporal split -> one cut-off for everybody.
     mask = items the user reviewed (pos + neg) with date < cutoff_date (all history when cutoff_date is None).
-    hist = train positives with confidence (model input; identical for every model, fit once on train)."""
+    hist = positives of `hist_splits` with confidence (model input; default train only = fit once on train;
+    ("train", "val") for the refit protocol, scored on test)."""
     hist = ctx.read(ctx.gold("history")).join(users.select("user_idx"), "user_idx")
     if cutoff_date is not None:
         hist = hist.filter(F.col("date") < F.lit(cutoff_date).cast("date"))
     mask = hist.groupBy("user_idx").agg(F.collect_set("item_idx").alias("mask"))
-    train = (ctx.read(ctx.gold("interactions")).filter("split = 'train'")
+    train = (ctx.read(ctx.gold("interactions")).filter(F.col("split").isin(*hist_splits))
              .join(users.select("user_idx"), "user_idx")
              .groupBy("user_idx").agg(F.collect_list("item_idx").alias("hist_items"),
                                       F.collect_list("confidence").alias("hist_w")))

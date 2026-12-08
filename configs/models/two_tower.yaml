@@ -1,0 +1,10 @@
+# Two-Tower: item = id emb + projected MiniLM content; user = MLP(mean of history items). In-batch softmax + logQ.
+maxlen: 50
+tau: 0.05
+lr: 0.001
+batch: 4096
+max_epochs: 10
+patience: 2
+max_minutes: 30
+content: true
+grid: {d: [64, 128]}
