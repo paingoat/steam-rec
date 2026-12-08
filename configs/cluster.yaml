@@ -5,12 +5,12 @@
 execution: cluster
 storage:
   backend: s3
+  bucket: steam-rec-cluster   # own bucket: never touches the lake of env local (bucket steam-rec) on the same SILO
 spark:
   master: "spark://spark-master:7077"
   driver_memory: 768m
-  executor_memory: 768m
+  executor_memory: 512m
   executor_cores: 1
-  pyspark_memory: 256m
   shuffle_partitions: 8
   local_dir: /tmp/spark-local                       # node-local scratch, exists in every container
-  checkpoint_dir: s3a://steam-rec/_spark/checkpoint  # shared: executors on other nodes must see it
+  checkpoint_dir: s3a://steam-rec-cluster/_spark/checkpoint  # shared: executors on other nodes must see it

@@ -1,7 +1,7 @@
 """steam_rec_pipeline: (fixture ->) ingest -> silver -> gold -> train -> evaluate -> recommend on the Spark cluster.
 
 Each task is one Spark application in client mode: the driver runs in the airflow container, executors on
-spark-worker-1/2, lake on SILO (s3a://steam-rec). Stages are idempotent per run_id (stage markers in the lake), so a
+spark-worker-1/2, lake on SILO (s3a://steam-rec-cluster). Stages are idempotent per run_id (stage markers in the lake), so a
 retry or a re-trigger with the same run_id skips finished stages. Trigger it manually from the UI (127.0.0.1:8088).
 """
 

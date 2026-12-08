@@ -12,8 +12,8 @@ from steam_rec.common.spark import spark_conf
 from steam_rec.ingestion.fixture import FILES, make_fixture
 
 SNAP = json.loads((Path(__file__).parent / "snapshots" / "config_snapshot.json").read_text())
-NEW_SPARK_FIELDS = {"executor_memory": None, "executor_cores": None, "pyspark_memory": None, "extra": {}}
-CLUSTER_ENV = ["STEAM_REC_EXECUTOR_MEMORY", "STEAM_REC_EXECUTOR_CORES", "STEAM_REC_PYSPARK_MEMORY",
+NEW_SPARK_FIELDS = {"executor_memory": None, "executor_cores": None, "extra": {}}
+CLUSTER_ENV = ["STEAM_REC_EXECUTOR_MEMORY", "STEAM_REC_EXECUTOR_CORES",
                "SPARK_JARS_IVY", "SPARK_DRIVER_HOST", "STEAM_REC_S3A_JARS_IN_IMAGE", "STEAM_REC_DRIVER_MEMORY", "STEAM_REC_SHUFFLE_PARTITIONS"]
 
 
@@ -49,10 +49,12 @@ def test_cluster_config(clean_env, monkeypatch):
     cfg = load_config("cluster", "fixture")
     assert cfg.execution == "cluster" and cfg.storage.backend == "s3"
     assert cfg.spark.master == "spark://spark-master:7077"
+    assert cfg.storage.bucket == "steam-rec-cluster" != load_config("local").storage.bucket
+    assert cfg.spark.checkpoint_dir.startswith("s3a://steam-rec-cluster/")
     assert is_uri(cfg.spark.checkpoint_dir) and not is_uri(cfg.spark.local_dir)
     conf = spark_conf(cfg)
-    assert conf["spark.executor.memory"] == "768m" and conf["spark.executor.cores"] == "1"
-    assert conf["spark.executor.pyspark.memory"] == "256m"
+    assert conf["spark.executor.memory"] == "512m" and conf["spark.executor.cores"] == "1"
+    assert "spark.executor.pyspark.memory" not in conf  # RLIMIT_AS breaks `import pandas` (MemoryError)
     assert conf["spark.local.dir"] == "/tmp/spark-local"  # absolute: not re-rooted under the repo
     assert conf["spark.hadoop.fs.s3a.endpoint"] == "http://silo:9000"
     assert "spark.driver.host" not in conf

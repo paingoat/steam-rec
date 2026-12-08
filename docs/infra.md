@@ -7,7 +7,7 @@ dùng chung với nhánh streaming (Kafka) nằm ở [`docs/infra-contract.md`](
 
 | Chế độ | Dùng khi | Spark | Lake | Điều phối |
 |---|---|---|---|---|
-| **`cluster`** (giống production) | Chạy pipeline Spark theo kiểu phân tán: 1 master, N worker | standalone `spark://spark-master:7077`, executor trên các worker | SILO (`s3a://steam-rec`), checkpoint `s3a://steam-rec/_spark/checkpoint` | Airflow DAG `steam_rec_pipeline` |
+| **`cluster`** (giống production) | Chạy pipeline Spark theo kiểu phân tán: 1 master, N worker | standalone `spark://spark-master:7077`, executor trên các worker | SILO, bucket riêng `steam-rec-cluster` (không đụng bucket `steam-rec` của env `local`), checkpoint `s3a://steam-rec-cluster/_spark/checkpoint` | Airflow DAG `steam_rec_pipeline` |
 | **`colab`** | Train hoặc thử model GPU (EASE, SASRec, Two-Tower…), chạy full trên VM lớn | `local[*]` trên VM Colab | Drive (`/content/drive/...`) | `scripts/colab/overnight.sh`, `colab exec` |
 
 - Ở laptop, `cluster` **chỉ chạy `--scale fixture`**: dữ liệu tổng hợp nhỏ, khoảng 2k user, 300 game và 40k review,
@@ -74,7 +74,7 @@ scripts/infra/up.sh --build web             # web demo riêng (cần bundle demo
 
   | Container | Limit | Gồm |
   |---|---|---|
-  | worker | 1024m | daemon 128m + executor 448m (+ off-heap khoảng 160m) + Python worker 160m (`spark.executor.pyspark.memory`) |
+  | worker | 1024m | daemon 128m + executor 512m (Spark yêu cầu tối thiểu 450m; + off-heap khoảng 160m) + Python worker khoảng 192m (không dùng `spark.executor.pyspark.memory`: Spark áp nó thành RLIMIT_AS, giới hạn bộ nhớ ảo, nên `import pandas` lỗi `MemoryError`) |
   | master | 384m | daemon 128m |
   | airflow | 1792m | các thành phần Airflow (khoảng 1 GB) + driver 512m |
 

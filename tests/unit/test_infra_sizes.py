@@ -21,16 +21,17 @@ def off_heap(heap: int) -> int:  # JVM metaspace/direct buffers/threads: like sp
 @pytest.fixture(params=["infra/.env.local", "infra/.env.vps"])
 def sizes(request):
     env = ct.read_env(ROOT / request.param)
-    return {k: ct.to_bytes(v) for k, v in env.items() if k.endswith(("_MEM_LIMIT", "_MEMORY"))} | {
+    return {k: ct.to_bytes(v) for k, v in env.items() if k.endswith(("_MEM_LIMIT", "_MEMORY", "_BUDGET"))} | {
         "cores": int(env["SPARK_WORKER_CORES"]), "exec_cores": int(env["STEAM_REC_EXECUTOR_CORES"])}
 
 
 def test_worker_fits(sizes):
     s = sizes
     ex = s["STEAM_REC_EXECUTOR_MEMORY"]
+    assert ex >= 450 * MiB and s["STEAM_REC_DRIVER_MEMORY"] >= 450 * MiB, "Spark refuses heaps < 450m"
     assert ex <= s["SPARK_WORKER_MEMORY"], "executor heap must fit in what the worker offers"
     assert s["exec_cores"] <= s["cores"]
-    used = s["SPARK_DAEMON_MEMORY"] + ex + off_heap(ex) + s["STEAM_REC_PYSPARK_MEMORY"] * s["exec_cores"]
+    used = s["SPARK_DAEMON_MEMORY"] + ex + off_heap(ex) + s["PYTHON_WORKER_BUDGET"] * s["exec_cores"]
     assert used < s["SPARK_WORKER_MEM_LIMIT"], f"worker needs {used / MiB:.0f} MiB"
 
 

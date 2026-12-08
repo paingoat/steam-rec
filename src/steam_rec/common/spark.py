@@ -27,11 +27,12 @@ def spark_conf(cfg: Config) -> dict[str, str]:
         "spark.sql.parquet.compression.codec": "zstd",
         "spark.cleaner.referenceTracking.cleanCheckpoints": "true",
     }
-    # Spark standalone: heap sizes come from infra/.env.<local|vps> through these env vars (compose passes them)
+    # Spark standalone: heap sizes come from infra/.env.<local|vps> through these env vars (compose passes them).
+    # No spark.executor.pyspark.memory: Spark enforces it as RLIMIT_AS (virtual memory) and `import pandas` alone
+    # then fails with MemoryError; Python workers are bounded by the container mem_limit instead.
     optional = {
         "spark.executor.memory": _env_or("STEAM_REC_EXECUTOR_MEMORY", sc.executor_memory),
         "spark.executor.cores": _env_or("STEAM_REC_EXECUTOR_CORES", sc.executor_cores),
-        "spark.executor.pyspark.memory": _env_or("STEAM_REC_PYSPARK_MEMORY", sc.pyspark_memory),
         "spark.jars.ivy": os.environ.get("SPARK_JARS_IVY"),
     }
     if os.environ.get("SPARK_DRIVER_HOST"):  # driver inside a container: executors connect back by hostname

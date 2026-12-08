@@ -39,7 +39,6 @@ class SparkCfg(BaseModel):
     # Spark standalone (env "cluster") only; None/empty = not set, so local[*] runs (local, colab) are unchanged.
     executor_memory: str | None = None
     executor_cores: int | None = None
-    pyspark_memory: str | None = None   # cap for the Python worker of each executor (mapInPandas)
     extra: dict[str, str] = Field(default_factory=dict)
 
 

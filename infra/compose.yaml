@@ -16,11 +16,9 @@ x-steam-rec-env: &steam-rec-env
   S3_ENDPOINT: http://silo:9000
   S3_ACCESS_KEY: ${MINIO_ROOT_USER:?run scripts/infra/up.sh (creates infra/.env)}
   S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?run scripts/infra/up.sh (creates infra/.env)}
-  S3_BUCKET: steam-rec
   STEAM_REC_DRIVER_MEMORY: ${STEAM_REC_DRIVER_MEMORY:?}
   STEAM_REC_EXECUTOR_MEMORY: ${STEAM_REC_EXECUTOR_MEMORY:?}
   STEAM_REC_EXECUTOR_CORES: ${STEAM_REC_EXECUTOR_CORES:?}
-  STEAM_REC_PYSPARK_MEMORY: ${STEAM_REC_PYSPARK_MEMORY:?}
   STEAM_REC_SHUFFLE_PARTITIONS: ${STEAM_REC_SHUFFLE_PARTITIONS:?}
   STEAM_REC_ALLOW_CLUSTER_HEAVY: ${STEAM_REC_ALLOW_CLUSTER_HEAVY:-}
 
@@ -51,17 +49,22 @@ services:
       retries: 6
     restart: unless-stopped
 
-  silo-init:  # one-shot: create the lake bucket
+  silo-init:  # create the lake buckets: steam-rec (env local) and steam-rec-cluster (env cluster)
     image: docker.io/pgsty/silo:RELEASE.2026-11-09T00-00-00Z
     container_name: steam-rec-silo-init
     depends_on: {silo: {condition: service_healthy}}
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?}
-    entrypoint: ["sh", "-c", "mcli alias set lake http://silo:9000 \"$$MINIO_ROOT_USER\" \"$$MINIO_ROOT_PASSWORD\" >/dev/null && mcli mb --ignore-existing lake/steam-rec"]
+    # stays up (sleeping, ~1 MB) after creating the bucket: `up --wait` treats an exited container as a failure
+    entrypoint: ["sh", "-c", "mcli alias set lake http://silo:9000 \"$$MINIO_ROOT_USER\" \"$$MINIO_ROOT_PASSWORD\" >/dev/null && mcli mb --ignore-existing lake/steam-rec lake/steam-rec-cluster && touch /tmp/bucket-ok && exec sleep 2147483647"]
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/bucket-ok"]
+      interval: 3s
+      retries: 20
     mem_limit: 128m
     memswap_limit: 128m
-    restart: "no"
+    restart: unless-stopped
 
   # ---------------------------------------------------------------- spark: standalone cluster
   spark-master:
@@ -159,7 +162,7 @@ services:
     hostname: airflow
     depends_on:
       airflow-db: {condition: service_healthy}
-      silo-init: {condition: service_completed_successfully}
+      silo-init: {condition: service_healthy}
       spark-worker-1: {condition: service_healthy}
       spark-worker-2: {condition: service_healthy}
     environment:
