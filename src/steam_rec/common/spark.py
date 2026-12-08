@@ -40,8 +40,9 @@ def spark_conf(cfg: Config) -> dict[str, str]:
     conf.update({k: str(v) for k, v in optional.items() if v not in (None, "")})
     if cfg.storage.backend == "s3":
         s = s3_settings()
+        if os.environ.get("STEAM_REC_S3A_JARS_IN_IMAGE") != "1":  # Docker image already has them in pyspark/jars
+            conf["spark.jars.packages"] = f"org.apache.hadoop:hadoop-aws:{sc.hadoop_aws_version}"
         conf.update({
-            "spark.jars.packages": f"org.apache.hadoop:hadoop-aws:{sc.hadoop_aws_version}",
             "spark.hadoop.fs.s3a.endpoint": s["endpoint"],
             "spark.hadoop.fs.s3a.access.key": s["access_key"],
             "spark.hadoop.fs.s3a.secret.key": s["secret_key"],

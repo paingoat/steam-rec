@@ -1,0 +1,232 @@
+# Whole stack of the main branch, split by profiles. Shared Docker contract: docs/infra-contract.md. How to run:
+# docs/infra.md. Always start it through scripts/infra/up.sh: it creates the external network, checks that the
+# sum of mem_limit of the chosen profiles fits in free RAM, and passes both env files:
+#   infra/.env           secrets (gitignored; up.sh creates it, values are never printed)
+#   infra/.env.local     sizes for the 16 GB laptop  |  infra/.env.vps  sizes for a VPS (same compose, other file)
+# Every service has mem_limit == memswap_limit (no host swap) and JVM heaps below the limit.
+# scripts/local/guard.sh does NOT limit containers (they run under the Docker daemon, outside its cgroup).
+name: steam-rec
+
+networks:
+  default:
+    name: steam-rec-net
+    external: true
+
+x-steam-rec-env: &steam-rec-env
+  S3_ENDPOINT: http://silo:9000
+  S3_ACCESS_KEY: ${MINIO_ROOT_USER:?run scripts/infra/up.sh (creates infra/.env)}
+  S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:?run scripts/infra/up.sh (creates infra/.env)}
+  S3_BUCKET: steam-rec
+  STEAM_REC_DRIVER_MEMORY: ${STEAM_REC_DRIVER_MEMORY:?}
+  STEAM_REC_EXECUTOR_MEMORY: ${STEAM_REC_EXECUTOR_MEMORY:?}
+  STEAM_REC_EXECUTOR_CORES: ${STEAM_REC_EXECUTOR_CORES:?}
+  STEAM_REC_PYSPARK_MEMORY: ${STEAM_REC_PYSPARK_MEMORY:?}
+  STEAM_REC_SHUFFLE_PARTITIONS: ${STEAM_REC_SHUFFLE_PARTITIONS:?}
+  STEAM_REC_ALLOW_CLUSTER_HEAVY: ${STEAM_REC_ALLOW_CLUSTER_HEAVY:-}
+
+x-base-image: &base-image
+  image: steam-rec/base:local
+  build:
+    context: ..
+    dockerfile: infra/spark/Dockerfile
+    args: {GIT_SHA: "${GIT_SHA:-unknown}"}
+
+services:
+  # ---------------------------------------------------------------- default: lake
+  silo:
+    image: docker.io/pgsty/silo:RELEASE.2026-11-09T00-00-00Z
+    container_name: steam-rec-silo
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?}
+    ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
+    volumes: [../data/silo:/data]
+    mem_limit: ${SILO_MEM_LIMIT:?}
+    memswap_limit: ${SILO_MEM_LIMIT:?}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    restart: unless-stopped
+
+  silo-init:  # one-shot: create the lake bucket
+    image: docker.io/pgsty/silo:RELEASE.2026-11-09T00-00-00Z
+    container_name: steam-rec-silo-init
+    depends_on: {silo: {condition: service_healthy}}
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?}
+    entrypoint: ["sh", "-c", "mcli alias set lake http://silo:9000 \"$$MINIO_ROOT_USER\" \"$$MINIO_ROOT_PASSWORD\" >/dev/null && mcli mb --ignore-existing lake/steam-rec"]
+    mem_limit: 128m
+    memswap_limit: 128m
+    restart: "no"
+
+  # ---------------------------------------------------------------- spark: standalone cluster
+  spark-master:
+    <<: *base-image
+    profiles: [spark, airflow]
+    container_name: steam-rec-spark-master
+    hostname: spark-master
+    command: ["spark-class", "org.apache.spark.deploy.master.Master",
+              "--host", "spark-master", "--port", "7077", "--webui-port", "8080"]
+    environment:
+      SPARK_DAEMON_MEMORY: ${SPARK_DAEMON_MEMORY:?}
+    ports: ["127.0.0.1:8080:8080"]
+    mem_limit: ${SPARK_MASTER_MEM_LIMIT:?}
+    memswap_limit: ${SPARK_MASTER_MEM_LIMIT:?}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/json/ >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  spark-worker-1: &spark-worker
+    <<: *base-image
+    profiles: [spark, airflow]
+    container_name: steam-rec-spark-worker-1
+    hostname: spark-worker-1
+    depends_on: {spark-master: {condition: service_healthy}}
+    command: ["sh", "-c", "exec spark-class org.apache.spark.deploy.worker.Worker --host $$(hostname) --webui-port 8081 --cores $$SPARK_WORKER_CORES --memory $$SPARK_WORKER_MEMORY spark://spark-master:7077"]
+    environment:
+      <<: *steam-rec-env
+      SPARK_DAEMON_MEMORY: ${SPARK_DAEMON_MEMORY:?}
+      SPARK_WORKER_CORES: ${SPARK_WORKER_CORES:?}
+      SPARK_WORKER_MEMORY: ${SPARK_WORKER_MEMORY:?}
+      SPARK_WORKER_DIR: /tmp/spark-work
+    ports: ["127.0.0.1:8081:8081"]
+    mem_limit: ${SPARK_WORKER_MEM_LIMIT:?}
+    memswap_limit: ${SPARK_WORKER_MEM_LIMIT:?}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8081/json/ >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  spark-worker-2:
+    <<: *spark-worker
+    container_name: steam-rec-spark-worker-2
+    hostname: spark-worker-2
+    ports: ["127.0.0.1:8082:8081"]
+
+  # One-off driver: scripts/infra/run.sh steam-rec run all --env cluster --scale fixture --run-id ...
+  spark-client:
+    <<: *base-image
+    profiles: [client]
+    container_name: steam-rec-spark-client
+    hostname: spark-client
+    environment:
+      <<: *steam-rec-env
+      SPARK_DRIVER_HOST: spark-client
+    ports: ["127.0.0.1:4041:4040"]
+    mem_limit: ${SPARK_CLIENT_MEM_LIMIT:?}
+    memswap_limit: ${SPARK_CLIENT_MEM_LIMIT:?}
+    restart: "no"
+
+  # ---------------------------------------------------------------- airflow: orchestration (LocalExecutor)
+  airflow-db:
+    image: docker.io/library/postgres:16-alpine
+    profiles: [airflow]
+    container_name: steam-rec-airflow-db
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:?}
+      POSTGRES_DB: airflow
+    volumes: [airflow-db:/var/lib/postgresql/data]
+    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=40"]
+    mem_limit: ${AIRFLOW_DB_MEM_LIMIT:?}
+    memswap_limit: ${AIRFLOW_DB_MEM_LIMIT:?}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow -d airflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  # Airflow scheduler + api-server + dag-processor in one container (`airflow standalone`, small RAM), and the
+  # Spark driver of every task (client mode: executors run on the workers). Split it on a VPS if needed.
+  airflow:
+    image: steam-rec/airflow:local
+    build:
+      context: ..
+      dockerfile: infra/airflow/Dockerfile
+      additional_contexts: {steam-rec-base: "service:spark-master"}  # FROM steam-rec-base
+    profiles: [airflow]
+    container_name: steam-rec-airflow
+    hostname: airflow
+    depends_on:
+      airflow-db: {condition: service_healthy}
+      silo-init: {condition: service_completed_successfully}
+      spark-worker-1: {condition: service_healthy}
+      spark-worker-2: {condition: service_healthy}
+    environment:
+      <<: *steam-rec-env
+      SPARK_DRIVER_HOST: airflow
+      AIRFLOW_HOME: /opt/airflow
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__PARALLELISM: "2"
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/airflow/dags
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD:?}@airflow-db:5432/airflow
+      AIRFLOW__API__WORKERS: "1"
+      AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?}
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/passwords.json
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?}
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags:ro
+      - airflow-logs:/opt/airflow/logs
+    ports: ["127.0.0.1:8088:8080", "127.0.0.1:4040:4040"]
+    mem_limit: ${AIRFLOW_MEM_LIMIT:?}
+    memswap_limit: ${AIRFLOW_MEM_LIMIT:?}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/api/v2/monitor/health >/dev/null"]
+      interval: 15s
+      timeout: 10s
+      start_period: 90s
+      retries: 12
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------- web: demo (reads data/lake, no Spark)
+  web-backend:
+    image: steam-rec/web-backend:local
+    build:
+      context: ..
+      dockerfile: infra/web/backend.Dockerfile
+      additional_contexts: {steam-rec-base: "service:spark-master"}  # FROM steam-rec-base
+    profiles: [web]
+    container_name: steam-rec-web-backend
+    environment:
+      STEAM_REC_CORS: http://localhost:3000,http://127.0.0.1:3000
+    volumes: [../data/lake:/opt/steam-rec/data/lake:ro]
+    ports: ["127.0.0.1:8000:8000"]
+    mem_limit: ${WEB_BACKEND_MEM_LIMIT:?}
+    memswap_limit: ${WEB_BACKEND_MEM_LIMIT:?}
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/api/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+      retries: 12
+    restart: unless-stopped
+
+  web-frontend:
+    image: steam-rec/web-frontend:local
+    build:
+      context: ..
+      dockerfile: infra/web/frontend.Dockerfile
+      args: {NEXT_PUBLIC_API_URL: "http://localhost:8000"}
+    profiles: [web]
+    container_name: steam-rec-web-frontend
+    depends_on: {web-backend: {condition: service_healthy}}
+    ports: ["127.0.0.1:3000:3000"]
+    mem_limit: ${WEB_FRONTEND_MEM_LIMIT:?}
+    memswap_limit: ${WEB_FRONTEND_MEM_LIMIT:?}
+    restart: unless-stopped
+
+volumes:
+  airflow-db:
+  airflow-logs:

@@ -14,7 +14,7 @@ from steam_rec.ingestion.fixture import FILES, make_fixture
 SNAP = json.loads((Path(__file__).parent / "snapshots" / "config_snapshot.json").read_text())
 NEW_SPARK_FIELDS = {"executor_memory": None, "executor_cores": None, "pyspark_memory": None, "extra": {}}
 CLUSTER_ENV = ["STEAM_REC_EXECUTOR_MEMORY", "STEAM_REC_EXECUTOR_CORES", "STEAM_REC_PYSPARK_MEMORY",
-               "SPARK_JARS_IVY", "SPARK_DRIVER_HOST", "STEAM_REC_DRIVER_MEMORY", "STEAM_REC_SHUFFLE_PARTITIONS"]
+               "SPARK_JARS_IVY", "SPARK_DRIVER_HOST", "STEAM_REC_S3A_JARS_IN_IMAGE", "STEAM_REC_DRIVER_MEMORY", "STEAM_REC_SHUFFLE_PARTITIONS"]
 
 
 @pytest.fixture
@@ -56,6 +56,9 @@ def test_cluster_config(clean_env, monkeypatch):
     assert conf["spark.local.dir"] == "/tmp/spark-local"  # absolute: not re-rooted under the repo
     assert conf["spark.hadoop.fs.s3a.endpoint"] == "http://silo:9000"
     assert "spark.driver.host" not in conf
+    assert conf["spark.jars.packages"] == "org.apache.hadoop:hadoop-aws:3.4.1"
+    monkeypatch.setenv("STEAM_REC_S3A_JARS_IN_IMAGE", "1")
+    assert "spark.jars.packages" not in spark_conf(cfg)
     # sizes from infra/.env.<local|vps> override the yaml; driver hostname comes from the container
     monkeypatch.setenv("STEAM_REC_EXECUTOR_MEMORY", "4g")
     monkeypatch.setenv("SPARK_DRIVER_HOST", "airflow")
