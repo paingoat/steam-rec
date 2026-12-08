@@ -8,7 +8,7 @@
 # Colab rules (CLAUDE.md): foreground exec only, explicit --timeout, `< /dev/null`, one session name, stop at the end.
 set -uo pipefail
 REPO="$(git rev-parse --show-toplevel)"; cd "$REPO"; . ./.colab.conf
-VER=${VER:-v3}; ST=.local/$VER; mkdir -p "$ST/done" .local/logs
+export VER=${VER:-v3}; ST=.local/$VER; mkdir -p "$ST/done" .local/logs
 if [[ $VER != v3 ]]; then  # v4: same run (Silver/Gold/models restored from Drive), own state, session and CU cap
   [[ -f $ST/run_id ]] || cp .local/v3/run_id "$ST/run_id"; cp -n .local/v3/smoke_run_id "$ST/" 2>/dev/null
   COLAB_SESS=steam-rec-$VER; CU_CAP=${V4_CU_CAP:-40}
