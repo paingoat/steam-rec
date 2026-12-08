@@ -131,3 +131,57 @@ scripts/infra/up.sh --build web             # web demo riêng (cần bundle demo
   container, SSR gọi `localhost:8000` sẽ trỏ vào chính container frontend và bị `ECONNREFUSED`. Cách này không phải
   sửa code `web/`. Cổng 3000 vì vậy được publish trên service `web-backend`.
 - Không cần pool: DAG đặt `max_active_runs=1` và `max_active_tasks=1`, nên mỗi lúc chỉ có một driver.
+
+## Tự chạy để xem (cho báo cáo)
+
+Bốn bài, mỗi bài khoảng 5 phút. Chạy **lần lượt**, xong bài nào thì `scripts/infra/down.sh` rồi mới sang bài
+sau. Image đã build sẵn trên máy; bỏ `--build` nếu không sửa code.
+
+**1. Cụm Spark phân tán (ảnh: "xử lý phân tán")**
+
+```bash
+scripts/infra/up.sh spark
+```
+
+Mở http://127.0.0.1:8080 (Spark Master). Thấy 2 worker `ALIVE`, mỗi worker 1 core và 512 MiB. Đây là cụm
+standalone gồm 1 master và 2 worker; mỗi worker là một container riêng.
+
+**2. Pipeline chạy trên cụm (ảnh: executor, task chia cho 2 máy)**
+
+```bash
+scripts/infra/run.sh steam-rec run all --env cluster --scale fixture --run-id xem-thu-1
+```
+
+- Trong lúc chạy (khoảng 2 phút), mở http://127.0.0.1:4041:
+  - tab **Executors**: 2 executor ở `spark-worker-1` và `spark-worker-2`, cột *Total Tasks* chia gần đều;
+  - tab **Jobs / Stages**: các bước silver → gold → ALS…, xem DAG của từng job.
+- Trang :8080 hiện app đang chạy trong *Running Applications*.
+- Dữ liệu là fixture tổng hợp đã nạp sẵn trong bucket `steam-rec-cluster`. Nếu bucket trống, chạy trước:
+  `scripts/infra/run.sh sh -c 'steam-rec fixture --out /tmp/fx && steam-rec ingest --env cluster --raw-dir /tmp/fx'`.
+
+**3. Airflow điều phối (ảnh: Graph/Grid của DAG)**
+
+```bash
+scripts/infra/down.sh && scripts/infra/up.sh airflow      # cần khoảng 5,7 GB RAM trống
+grep AIRFLOW_ADMIN_PASSWORD infra/.env                     # mật khẩu đăng nhập (đừng dán vào báo cáo)
+```
+
+- Mở http://127.0.0.1:8088, đăng nhập `admin`.
+- DAG `steam_rec_pipeline` → **Trigger** (scale `fixture`, `run_id` để trống). Tab **Graph** thấy chuỗi
+  `ingest → silver → gold → train → evaluate → recommend` xanh dần, mất khoảng 3 phút. Trong lúc chạy:
+  - http://127.0.0.1:4040 là Spark UI của task đang chạy;
+  - :8080 thấy app.
+- Trigger lại với đúng `run_id` vừa tạo (xem trong tab Grid) và bỏ tick `ingest_fixture`: mỗi task xong trong
+  khoảng 1 giây. Pipeline idempotent theo `run_id`, stage nào đã xong thì bỏ qua.
+
+**4. Lake trên SILO và web demo**
+
+- http://127.0.0.1:9001 (console SILO, tài khoản trong `infra/.env`). Có 2 bucket:
+  - `steam-rec`: lake của env `local`;
+  - `steam-rec-cluster`: lake của cluster.
+  Trong `steam-rec-cluster` thấy `bronze/`, `silver/`, `gold/`, `artifacts/<run_id>/` (model, `metrics/test.json`)
+  và `_spark/checkpoint`.
+- `scripts/infra/down.sh && scripts/infra/up.sh web`, rồi mở http://127.0.0.1:3000 (web demo). API ở
+  http://127.0.0.1:8000/docs.
+
+Xem RAM thật từng container trong lúc chạy: `docker stats`.
