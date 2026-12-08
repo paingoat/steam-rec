@@ -1,0 +1,1535 @@
+{
+ "colab/dev": {
+  "dataset": {
+   "files": [
+    "games.csv",
+    "games_metadata.json",
+    "users.csv",
+    "recommendations.csv"
+   ],
+   "kaggle_handle": "antonkozyriev/game-recommendations-on-steam",
+   "version": 28
+  },
+  "eval": {
+   "k_values": [
+    10,
+    20
+   ],
+   "max_eval_users": 20000
+  },
+  "execution": "colab",
+  "gold": {
+   "demo_users": 2000,
+   "kcore_max_rounds": 8,
+   "min_item_pos": 5,
+   "min_user_pos": 3,
+   "negatives": "mask"
+  },
+  "model": {
+   "als": {
+    "alpha": 10.0,
+    "grid": {
+     "alpha": [
+      10.0,
+      40.0
+     ],
+     "maxIter": [
+      10
+     ],
+     "rank": [
+      32,
+      64
+     ],
+     "regParam": [
+      0.1
+     ]
+    },
+    "maxIter": 10,
+    "rank": 64,
+    "regParam": 0.1
+   },
+   "cb": {
+    "desc_min_df": 5,
+    "desc_vocab": 20000,
+    "extra_fields": [
+     "genres",
+     "categories"
+    ],
+    "grid": {
+     "w_desc": [
+      0.0,
+      0.3,
+      1.0
+     ]
+    },
+    "neighbors": 100,
+    "tag_vocab": 1000,
+    "w_desc": 0.3,
+    "w_tag": 1.0
+   },
+   "cb_emb": {
+    "grid": {
+     "w_emb": [
+      0.5,
+      1.0,
+      2.0
+     ]
+    },
+    "neighbors": 100,
+    "w_tag": 1.0
+   },
+   "ease": {
+    "grid": {
+     "lam": [
+      100.0,
+      300.0,
+      1000.0,
+      3000.0
+     ]
+    }
+   },
+   "ials": {
+    "grid": {
+     "alpha": [
+      5.0,
+      20.0
+     ],
+     "factors": [
+      64,
+      128
+     ],
+     "reg": [
+      0.01,
+      0.1
+     ]
+    },
+    "iterations": 15
+   },
+   "pop_recent": {
+    "grid": {
+     "days": [
+      7,
+      14,
+      30,
+      60
+     ]
+    }
+   },
+   "popularity": {},
+   "sasrec": {
+    "batch": 512,
+    "blocks": 2,
+    "dropout": 0.2,
+    "grid": {
+     "d": [
+      64,
+      128
+     ]
+    },
+    "heads": 2,
+    "lr": 0.001,
+    "max_epochs": 10,
+    "max_minutes": 40,
+    "maxlen": 50,
+    "n_neg": 256,
+    "patience": 2
+   },
+   "two_tower": {
+    "batch": 4096,
+    "content": true,
+    "grid": {
+     "d": [
+      64,
+      128
+     ]
+    },
+    "lr": 0.001,
+    "max_epochs": 10,
+    "max_minutes": 30,
+    "maxlen": 50,
+    "patience": 2,
+    "tau": 0.05
+   }
+  },
+  "scale": {
+   "max_recommendations": 1000000,
+   "name": "dev",
+   "sample_seed": 42
+  },
+  "spark": {
+   "checkpoint_dir": "/content/work/spark-checkpoint",
+   "driver_memory": "5g",
+   "hadoop_aws_version": "3.4.1",
+   "local_dir": "/content/work/spark-tmp",
+   "master": "local[*]",
+   "shuffle_partitions": 64
+  },
+  "split": {
+   "t_test": "2022-11-01",
+   "t_val": "2022-09-01"
+  },
+  "storage": {
+   "backend": "local",
+   "bucket": "steam-rec",
+   "checkpoint_root": "/content/drive/MyDrive/Research/steam-rec",
+   "local_root": "/content/work/lake",
+   "staging_dir": "/content/work/staging"
+  }
+ },
+ "colab/full": {
+  "dataset": {
+   "files": [
+    "games.csv",
+    "games_metadata.json",
+    "users.csv",
+    "recommendations.csv"
+   ],
+   "kaggle_handle": "antonkozyriev/game-recommendations-on-steam",
+   "version": 28
+  },
+  "eval": {
+   "k_values": [
+    10,
+    20
+   ],
+   "max_eval_users": 100000
+  },
+  "execution": "colab",
+  "gold": {
+   "demo_users": 2000,
+   "kcore_max_rounds": 8,
+   "min_item_pos": 5,
+   "min_user_pos": 3,
+   "negatives": "mask"
+  },
+  "model": {
+   "als": {
+    "alpha": 10.0,
+    "grid": {
+     "alpha": [
+      5.0
+     ],
+     "maxIter": [
+      10
+     ],
+     "rank": [
+      32
+     ],
+     "regParam": [
+      0.1
+     ]
+    },
+    "maxIter": 10,
+    "rank": 64,
+    "regParam": 0.1
+   },
+   "cb": {
+    "desc_min_df": 5,
+    "desc_vocab": 20000,
+    "extra_fields": [
+     "genres",
+     "categories"
+    ],
+    "grid": {
+     "w_desc": [
+      0.3,
+      1.0
+     ]
+    },
+    "neighbors": 100,
+    "tag_vocab": 1000,
+    "w_desc": 0.3,
+    "w_tag": 1.0
+   },
+   "cb_emb": {
+    "grid": {
+     "w_emb": [
+      0.5,
+      1.0,
+      2.0
+     ]
+    },
+    "neighbors": 100,
+    "w_tag": 1.0
+   },
+   "ease": {
+    "grid": {
+     "lam": [
+      100.0,
+      300.0,
+      1000.0,
+      3000.0
+     ]
+    }
+   },
+   "ials": {
+    "grid": {
+     "alpha": [
+      5.0,
+      20.0
+     ],
+     "factors": [
+      64,
+      128
+     ],
+     "reg": [
+      0.01,
+      0.1
+     ]
+    },
+    "iterations": 15
+   },
+   "pop_recent": {
+    "grid": {
+     "days": [
+      7,
+      14,
+      30,
+      60
+     ]
+    }
+   },
+   "popularity": {},
+   "sasrec": {
+    "batch": 512,
+    "blocks": 2,
+    "dropout": 0.2,
+    "grid": {
+     "d": [
+      64,
+      128
+     ]
+    },
+    "heads": 2,
+    "lr": 0.001,
+    "max_epochs": 10,
+    "max_minutes": 40,
+    "maxlen": 50,
+    "n_neg": 256,
+    "patience": 2
+   },
+   "two_tower": {
+    "batch": 4096,
+    "content": true,
+    "grid": {
+     "d": [
+      64,
+      128
+     ]
+    },
+    "lr": 0.001,
+    "max_epochs": 10,
+    "max_minutes": 30,
+    "maxlen": 50,
+    "patience": 2,
+    "tau": 0.05
+   }
+  },
+  "scale": {
+   "max_recommendations": null,
+   "name": "full",
+   "sample_seed": 42
+  },
+  "spark": {
+   "checkpoint_dir": "/content/work/spark-checkpoint",
+   "driver_memory": "9g",
+   "hadoop_aws_version": "3.4.1",
+   "local_dir": "/content/work/spark-tmp",
+   "master": "local[*]",
+   "shuffle_partitions": 128
+  },
+  "split": {
+   "t_test": "2022-11-01",
+   "t_val": "2022-09-01"
+  },
+  "storage": {
+   "backend": "local",
+   "bucket": "steam-rec",
+   "checkpoint_root": "/content/drive/MyDrive/Research/steam-rec",
+   "local_root": "/content/work/lake",
+   "staging_dir": "/content/work/staging"
+  }
+ },
+ "colab/smoke": {
+  "dataset": {
+   "files": [
+    "games.csv",
+    "games_metadata.json",
+    "users.csv",
+    "recommendations.csv"
+   ],
+   "kaggle_handle": "antonkozyriev/game-recommendations-on-steam",
+   "version": 28
+  },
+  "eval": {
+   "k_values": [
+    10,
+    20
+   ],
+   "max_eval_users": 5000
+  },
+  "execution": "colab",
+  "gold": {
+   "demo_users": 200,
+   "kcore_max_rounds": 8,
+   "min_item_pos": 5,
+   "min_user_pos": 3,
+   "negatives": "mask"
+  },
+  "model": {
+   "als": {
+    "alpha": 10.0,
+    "grid": {
+     "alpha": [
+      10.0
+     ],
+     "maxIter": [
+      5
+     ],
+     "rank": [
+      16
+     ],
+     "regParam": [
+      0.1
+     ]
+    },
+    "maxIter": 10,
+    "rank": 64,
+    "regParam": 0.1
+   },
+   "cb": {
+    "desc_min_df": 5,
+    "desc_vocab": 20000,
+    "extra_fields": [
+     "genres",
+     "categories"
+    ],
+    "grid": {
+     "w_desc": [
+      0.3
+     ]
+    },
+    "neighbors": 100,
+    "tag_vocab": 1000,
+    "w_desc": 0.3,
+    "w_tag": 1.0
+   },
+   "cb_emb": {
+    "grid": {
+     "w_emb": [
+      1.0
+     ]
+    },
+    "neighbors": 100,
+    "w_tag": 1.0
+   },
+   "ease": {
+    "grid": {
+     "lam": [
+      300.0
+     ]
+    }
+   },
+   "ials": {
+    "grid": {
+     "alpha": [
+      5.0
+     ],
+     "factors": [
+      16
+     ],
+     "reg": [
+      0.1
+     ]
+    },
+    "iterations": 3
+   },
+   "pop_recent": {
+    "grid": {
+     "days": [
+      30
+     ]
+    }
+   },
+   "popularity": {},
+   "sasrec": {
+    "batch": 512,
+    "blocks": 2,
+    "dropout": 0.2,
+    "grid": {
+     "d": [
+      32
+     ]
+    },
+    "heads": 2,
+    "lr": 0.001,
+    "max_epochs": 2,
+    "max_minutes": 40,
+    "maxlen": 50,
+    "n_neg": 256,
+    "patience": 2
+   },
+   "two_tower": {
+    "batch": 1024,
+    "content": true,
+    "grid": {
+     "d": [
+      32
+     ]
+    },
+    "lr": 0.001,
+    "max_epochs": 2,
+    "max_minutes": 30,
+    "maxlen": 50,
+    "patience": 2,
+    "tau": 0.05
+   }
+  },
+  "scale": {
+   "max_recommendations": 100000,
+   "name": "smoke",
+   "sample_seed": 42
+  },
+  "spark": {
+   "checkpoint_dir": "/content/work/spark-checkpoint",
+   "driver_memory": "9g",
+   "hadoop_aws_version": "3.4.1",
+   "local_dir": "/content/work/spark-tmp",
+   "master": "local[*]",
+   "shuffle_partitions": 64
+  },
+  "split": {
+   "t_test": "2022-11-01",
+   "t_val": "2022-09-01"
+  },
+  "storage": {
+   "backend": "local",
+   "bucket": "steam-rec",
+   "checkpoint_root": "/content/drive/MyDrive/Research/steam-rec",
+   "local_root": "/content/work/lake",
+   "staging_dir": "/content/work/staging"
+  }
+ },
+ "demo/dev": {
+  "dataset": {
+   "files": [
+    "games.csv",
+    "games_metadata.json",
+    "users.csv",
+    "recommendations.csv"
+   ],
+   "kaggle_handle": "antonkozyriev/game-recommendations-on-steam",
+   "version": 28
+  },
+  "eval": {
+   "k_values": [
+    10,
+    20
+   ],
+   "max_eval_users": 20000
+  },
+  "execution": "local",
+  "gold": {
+   "demo_users": 2000,
+   "kcore_max_rounds": 8,
+   "min_item_pos": 5,
+   "min_user_pos": 3,
+   "negatives": "mask"
+  },
+  "model": {
+   "als": {
+    "alpha": 10.0,
+    "grid": {
+     "alpha": [
+      10.0,
+      40.0
+     ],
+     "maxIter": [
+      10
+     ],
+     "rank": [
+      32,
+      64
+     ],
+     "regParam": [
+      0.1
+     ]
+    },
+    "maxIter": 10,
+    "rank": 64,
+    "regParam": 0.1
+   },
+   "cb": {
+    "desc_min_df": 5,
+    "desc_vocab": 20000,
+    "extra_fields": [
+     "genres",
+     "categories"
+    ],
+    "grid": {
+     "w_desc": [
+      0.0,
+      0.3,
+      1.0
+     ]
+    },
+    "neighbors": 100,
+    "tag_vocab": 1000,
+    "w_desc": 0.3,
+    "w_tag": 1.0
+   },
+   "cb_emb": {
+    "grid": {
+     "w_emb": [
+      0.5,
+      1.0,
+      2.0
+     ]
+    },
+    "neighbors": 100,
+    "w_tag": 1.0
+   },
+   "ease": {
+    "grid": {
+     "lam": [
+      100.0,
+      300.0,
+      1000.0,
+      3000.0
+     ]
+    }
+   },
+   "ials": {
+    "grid": {
+     "alpha": [
+      5.0,
+      20.0
+     ],
+     "factors": [
+      64,
+      128
+     ],
+     "reg": [
+      0.01,
+      0.1
+     ]
+    },
+    "iterations": 15
+   },
+   "pop_recent": {
+    "grid": {
+     "days": [
+      7,
+      14,
+      30,
+      60
+     ]
+    }
+   },
+   "popularity": {},
+   "sasrec": {
+    "batch": 512,
+    "blocks": 2,
+    "dropout": 0.2,
+    "grid": {
+     "d": [
+      64,
+      128
+     ]
+    },
+    "heads": 2,
+    "lr": 0.001,
+    "max_epochs": 10,
+    "max_minutes": 40,
+    "maxlen": 50,
+    "n_neg": 256,
+    "patience": 2
+   },
+   "two_tower": {
+    "batch": 4096,
+    "content": true,
+    "grid": {
+     "d": [
+      64,
+      128
+     ]
+    },
+    "lr": 0.001,
+    "max_epochs": 10,
+    "max_minutes": 30,
+    "maxlen": 50,
+    "patience": 2,
+    "tau": 0.05
+   }
+  },
+  "scale": {
+   "max_recommendations": 1000000,
+   "name": "dev",
+   "sample_seed": 42
+  },
+  "spark": {
+   "checkpoint_dir": "data/spark-checkpoint",
+   "driver_memory": "5g",
+   "hadoop_aws_version": "3.4.1",
+   "local_dir": "data/spark-tmp",
+   "master": "local[8]",
+   "shuffle_partitions": 16
+  },
+  "split": {
+   "t_test": "2022-11-01",
+   "t_val": "2022-09-01"
+  },
+  "storage": {
+   "backend": "local",
+   "bucket": "steam-rec",
+   "checkpoint_root": null,
+   "local_root": "data/lake",
+   "staging_dir": "data/staging"
+  }
+ },
+ "demo/full": {
+  "dataset": {
+   "files": [
+    "games.csv",
+    "games_metadata.json",
+    "users.csv",
+    "recommendations.csv"
+   ],
+   "kaggle_handle": "antonkozyriev/game-recommendations-on-steam",
+   "version": 28
+  },
+  "eval": {
+   "k_values": [
+    10,
+    20
+   ],
+   "max_eval_users": 100000
+  },
+  "execution": "local",
+  "gold": {
+   "demo_users": 2000,
+   "kcore_max_rounds": 8,
+   "min_item_pos": 5,
+   "min_user_pos": 3,
+   "negatives": "mask"
+  },
+  "model": {
+   "als": {
+    "alpha": 10.0,
+    "grid": {
+     "alpha": [
+      5.0
+     ],
+     "maxIter": [
+      10
+     ],
+     "rank": [
+      32
+     ],
+     "regParam": [
+      0.1
+     ]
+    },
+    "maxIter": 10,
+    "rank": 64,
+    "regParam": 0.1
+   },
+   "cb": {
+    "desc_min_df": 5,
+    "desc_vocab": 20000,
+    "extra_fields": [
+     "genres",
+     "categories"
+    ],
+    "grid": {
+     "w_desc": [
+      0.3,
+      1.0
+     ]
+    },
+    "neighbors": 100,
+    "tag_vocab": 1000,
+    "w_desc": 0.3,
+    "w_tag": 1.0
+   },
+   "cb_emb": {
+    "grid": {
+     "w_emb": [
+      0.5,
+      1.0,
+      2.0
+     ]
+    },
+    "neighbors": 100,
+    "w_tag": 1.0
+   },
+   "ease": {
+    "grid": {
+     "lam": [
+      100.0,
+      300.0,
+      1000.0,
+      3000.0
+     ]
+    }
+   },
+   "ials": {
+    "grid": {
+     "alpha": [
+      5.0,
+      20.0
+     ],
+     "factors": [
+      64,
+      128
+     ],
+     "reg": [
+      0.01,
+      0.1
+     ]
+    },
+    "iterations": 15
+   },
+   "pop_recent": {
+    "grid": {
+     "days": [
+      7,
+      14,
+      30,
+      60
+     ]
+    }
+   },
+   "popularity": {},
+   "sasrec": {
+    "batch": 512,
+    "blocks": 2,
+    "dropout": 0.2,
+    "grid": {
+     "d": [
+      64,
+      128
+     ]
+    },
+    "heads": 2,
+    "lr": 0.001,
+    "max_epochs": 10,
+    "max_minutes": 40,
+    "maxlen": 50,
+    "n_neg": 256,
+    "patience": 2
+   },
+   "two_tower": {
+    "batch": 4096,
+    "content": true,
+    "grid": {
+     "d": [
+      64,
+      128
+     ]
+    },
+    "lr": 0.001,
+    "max_epochs": 10,
+    "max_minutes": 30,
+    "maxlen": 50,
+    "patience": 2,
+    "tau": 0.05
+   }
+  },
+  "scale": {
+   "max_recommendations": null,
+   "name": "full",
+   "sample_seed": 42
+  },
+  "spark": {
+   "checkpoint_dir": "data/spark-checkpoint",
+   "driver_memory": "4g",
+   "hadoop_aws_version": "3.4.1",
+   "local_dir": "data/spark-tmp",
+   "master": "local[8]",
+   "shuffle_partitions": 128
+  },
+  "split": {
+   "t_test": "2022-11-01",
+   "t_val": "2022-09-01"
+  },
+  "storage": {
+   "backend": "local",
+   "bucket": "steam-rec",
+   "checkpoint_root": null,
+   "local_root": "data/lake",
+   "staging_dir": "data/staging"
+  }
+ },
+ "demo/smoke": {
+  "dataset": {
+   "files": [
+    "games.csv",
+    "games_metadata.json",
+    "users.csv",
+    "recommendations.csv"
+   ],
+   "kaggle_handle": "antonkozyriev/game-recommendations-on-steam",
+   "version": 28
+  },
+  "eval": {
+   "k_values": [
+    10,
+    20
+   ],
+   "max_eval_users": 5000
+  },
+  "execution": "local",
+  "gold": {
+   "demo_users": 200,
+   "kcore_max_rounds": 8,
+   "min_item_pos": 5,
+   "min_user_pos": 3,
+   "negatives": "mask"
+  },
+  "model": {
+   "als": {
+    "alpha": 10.0,
+    "grid": {
+     "alpha": [
+      10.0
+     ],
+     "maxIter": [
+      5
+     ],
+     "rank": [
+      16
+     ],
+     "regParam": [
+      0.1
+     ]
+    },
+    "maxIter": 10,
+    "rank": 64,
+    "regParam": 0.1
+   },
+   "cb": {
+    "desc_min_df": 5,
+    "desc_vocab": 20000,
+    "extra_fields": [
+     "genres",
+     "categories"
+    ],
+    "grid": {
+     "w_desc": [
+      0.3
+     ]
+    },
+    "neighbors": 100,
+    "tag_vocab": 1000,
+    "w_desc": 0.3,
+    "w_tag": 1.0
+   },
+   "cb_emb": {
+    "grid": {
+     "w_emb": [
+      1.0
+     ]
+    },
+    "neighbors": 100,
+    "w_tag": 1.0
+   },
+   "ease": {
+    "grid": {
+     "lam": [
+      300.0
+     ]
+    }
+   },
+   "ials": {
+    "grid": {
+     "alpha": [
+      5.0
+     ],
+     "factors": [
+      16
+     ],
+     "reg": [
+      0.1
+     ]
+    },
+    "iterations": 3
+   },
+   "pop_recent": {
+    "grid": {
+     "days": [
+      30
+     ]
+    }
+   },
+   "popularity": {},
+   "sasrec": {
+    "batch": 512,
+    "blocks": 2,
+    "dropout": 0.2,
+    "grid": {
+     "d": [
+      32
+     ]
+    },
+    "heads": 2,
+    "lr": 0.001,
+    "max_epochs": 2,
+    "max_minutes": 40,
+    "maxlen": 50,
+    "n_neg": 256,
+    "patience": 2
+   },
+   "two_tower": {
+    "batch": 1024,
+    "content": true,
+    "grid": {
+     "d": [
+      32
+     ]
+    },
+    "lr": 0.001,
+    "max_epochs": 2,
+    "max_minutes": 30,
+    "maxlen": 50,
+    "patience": 2,
+    "tau": 0.05
+   }
+  },
+  "scale": {
+   "max_recommendations": 100000,
+   "name": "smoke",
+   "sample_seed": 42
+  },
+  "spark": {
+   "checkpoint_dir": "data/spark-checkpoint",
+   "driver_memory": "4g",
+   "hadoop_aws_version": "3.4.1",
+   "local_dir": "data/spark-tmp",
+   "master": "local[8]",
+   "shuffle_partitions": 16
+  },
+  "split": {
+   "t_test": "2022-11-01",
+   "t_val": "2022-09-01"
+  },
+  "storage": {
+   "backend": "local",
+   "bucket": "steam-rec",
+   "checkpoint_root": null,
+   "local_root": "data/lake",
+   "staging_dir": "data/staging"
+  }
+ },
+ "local/dev": {
+  "dataset": {
+   "files": [
+    "games.csv",
+    "games_metadata.json",
+    "users.csv",
+    "recommendations.csv"
+   ],
+   "kaggle_handle": "antonkozyriev/game-recommendations-on-steam",
+   "version": 28
+  },
+  "eval": {
+   "k_values": [
+    10,
+    20
+   ],
+   "max_eval_users": 20000
+  },
+  "execution": "local",
+  "gold": {
+   "demo_users": 2000,
+   "kcore_max_rounds": 8,
+   "min_item_pos": 5,
+   "min_user_pos": 3,
+   "negatives": "mask"
+  },
+  "model": {
+   "als": {
+    "alpha": 10.0,
+    "grid": {
+     "alpha": [
+      10.0,
+      40.0
+     ],
+     "maxIter": [
+      10
+     ],
+     "rank": [
+      32,
+      64
+     ],
+     "regParam": [
+      0.1
+     ]
+    },
+    "maxIter": 10,
+    "rank": 64,
+    "regParam": 0.1
+   },
+   "cb": {
+    "desc_min_df": 5,
+    "desc_vocab": 20000,
+    "extra_fields": [
+     "genres",
+     "categories"
+    ],
+    "grid": {
+     "w_desc": [
+      0.0,
+      0.3,
+      1.0
+     ]
+    },
+    "neighbors": 100,
+    "tag_vocab": 1000,
+    "w_desc": 0.3,
+    "w_tag": 1.0
+   },
+   "cb_emb": {
+    "grid": {
+     "w_emb": [
+      0.5,
+      1.0,
+      2.0
+     ]
+    },
+    "neighbors": 100,
+    "w_tag": 1.0
+   },
+   "ease": {
+    "grid": {
+     "lam": [
+      100.0,
+      300.0,
+      1000.0,
+      3000.0
+     ]
+    }
+   },
+   "ials": {
+    "grid": {
+     "alpha": [
+      5.0,
+      20.0
+     ],
+     "factors": [
+      64,
+      128
+     ],
+     "reg": [
+      0.01,
+      0.1
+     ]
+    },
+    "iterations": 15
+   },
+   "pop_recent": {
+    "grid": {
+     "days": [
+      7,
+      14,
+      30,
+      60
+     ]
+    }
+   },
+   "popularity": {},
+   "sasrec": {
+    "batch": 512,
+    "blocks": 2,
+    "dropout": 0.2,
+    "grid": {
+     "d": [
+      64,
+      128
+     ]
+    },
+    "heads": 2,
+    "lr": 0.001,
+    "max_epochs": 10,
+    "max_minutes": 40,
+    "maxlen": 50,
+    "n_neg": 256,
+    "patience": 2
+   },
+   "two_tower": {
+    "batch": 4096,
+    "content": true,
+    "grid": {
+     "d": [
+      64,
+      128
+     ]
+    },
+    "lr": 0.001,
+    "max_epochs": 10,
+    "max_minutes": 30,
+    "maxlen": 50,
+    "patience": 2,
+    "tau": 0.05
+   }
+  },
+  "scale": {
+   "max_recommendations": 1000000,
+   "name": "dev",
+   "sample_seed": 42
+  },
+  "spark": {
+   "checkpoint_dir": "data/spark-checkpoint",
+   "driver_memory": "5g",
+   "hadoop_aws_version": "3.4.1",
+   "local_dir": "data/spark-tmp",
+   "master": "local[8]",
+   "shuffle_partitions": 16
+  },
+  "split": {
+   "t_test": "2022-11-01",
+   "t_val": "2022-09-01"
+  },
+  "storage": {
+   "backend": "s3",
+   "bucket": "steam-rec",
+   "checkpoint_root": null,
+   "local_root": "data/lake",
+   "staging_dir": "data/staging"
+  }
+ },
+ "local/full": {
+  "dataset": {
+   "files": [
+    "games.csv",
+    "games_metadata.json",
+    "users.csv",
+    "recommendations.csv"
+   ],
+   "kaggle_handle": "antonkozyriev/game-recommendations-on-steam",
+   "version": 28
+  },
+  "eval": {
+   "k_values": [
+    10,
+    20
+   ],
+   "max_eval_users": 100000
+  },
+  "execution": "local",
+  "gold": {
+   "demo_users": 2000,
+   "kcore_max_rounds": 8,
+   "min_item_pos": 5,
+   "min_user_pos": 3,
+   "negatives": "mask"
+  },
+  "model": {
+   "als": {
+    "alpha": 10.0,
+    "grid": {
+     "alpha": [
+      5.0
+     ],
+     "maxIter": [
+      10
+     ],
+     "rank": [
+      32
+     ],
+     "regParam": [
+      0.1
+     ]
+    },
+    "maxIter": 10,
+    "rank": 64,
+    "regParam": 0.1
+   },
+   "cb": {
+    "desc_min_df": 5,
+    "desc_vocab": 20000,
+    "extra_fields": [
+     "genres",
+     "categories"
+    ],
+    "grid": {
+     "w_desc": [
+      0.3,
+      1.0
+     ]
+    },
+    "neighbors": 100,
+    "tag_vocab": 1000,
+    "w_desc": 0.3,
+    "w_tag": 1.0
+   },
+   "cb_emb": {
+    "grid": {
+     "w_emb": [
+      0.5,
+      1.0,
+      2.0
+     ]
+    },
+    "neighbors": 100,
+    "w_tag": 1.0
+   },
+   "ease": {
+    "grid": {
+     "lam": [
+      100.0,
+      300.0,
+      1000.0,
+      3000.0
+     ]
+    }
+   },
+   "ials": {
+    "grid": {
+     "alpha": [
+      5.0,
+      20.0
+     ],
+     "factors": [
+      64,
+      128
+     ],
+     "reg": [
+      0.01,
+      0.1
+     ]
+    },
+    "iterations": 15
+   },
+   "pop_recent": {
+    "grid": {
+     "days": [
+      7,
+      14,
+      30,
+      60
+     ]
+    }
+   },
+   "popularity": {},
+   "sasrec": {
+    "batch": 512,
+    "blocks": 2,
+    "dropout": 0.2,
+    "grid": {
+     "d": [
+      64,
+      128
+     ]
+    },
+    "heads": 2,
+    "lr": 0.001,
+    "max_epochs": 10,
+    "max_minutes": 40,
+    "maxlen": 50,
+    "n_neg": 256,
+    "patience": 2
+   },
+   "two_tower": {
+    "batch": 4096,
+    "content": true,
+    "grid": {
+     "d": [
+      64,
+      128
+     ]
+    },
+    "lr": 0.001,
+    "max_epochs": 10,
+    "max_minutes": 30,
+    "maxlen": 50,
+    "patience": 2,
+    "tau": 0.05
+   }
+  },
+  "scale": {
+   "max_recommendations": null,
+   "name": "full",
+   "sample_seed": 42
+  },
+  "spark": {
+   "checkpoint_dir": "data/spark-checkpoint",
+   "driver_memory": "4g",
+   "hadoop_aws_version": "3.4.1",
+   "local_dir": "data/spark-tmp",
+   "master": "local[8]",
+   "shuffle_partitions": 128
+  },
+  "split": {
+   "t_test": "2022-11-01",
+   "t_val": "2022-09-01"
+  },
+  "storage": {
+   "backend": "s3",
+   "bucket": "steam-rec",
+   "checkpoint_root": null,
+   "local_root": "data/lake",
+   "staging_dir": "data/staging"
+  }
+ },
+ "local/smoke": {
+  "dataset": {
+   "files": [
+    "games.csv",
+    "games_metadata.json",
+    "users.csv",
+    "recommendations.csv"
+   ],
+   "kaggle_handle": "antonkozyriev/game-recommendations-on-steam",
+   "version": 28
+  },
+  "eval": {
+   "k_values": [
+    10,
+    20
+   ],
+   "max_eval_users": 5000
+  },
+  "execution": "local",
+  "gold": {
+   "demo_users": 200,
+   "kcore_max_rounds": 8,
+   "min_item_pos": 5,
+   "min_user_pos": 3,
+   "negatives": "mask"
+  },
+  "model": {
+   "als": {
+    "alpha": 10.0,
+    "grid": {
+     "alpha": [
+      10.0
+     ],
+     "maxIter": [
+      5
+     ],
+     "rank": [
+      16
+     ],
+     "regParam": [
+      0.1
+     ]
+    },
+    "maxIter": 10,
+    "rank": 64,
+    "regParam": 0.1
+   },
+   "cb": {
+    "desc_min_df": 5,
+    "desc_vocab": 20000,
+    "extra_fields": [
+     "genres",
+     "categories"
+    ],
+    "grid": {
+     "w_desc": [
+      0.3
+     ]
+    },
+    "neighbors": 100,
+    "tag_vocab": 1000,
+    "w_desc": 0.3,
+    "w_tag": 1.0
+   },
+   "cb_emb": {
+    "grid": {
+     "w_emb": [
+      1.0
+     ]
+    },
+    "neighbors": 100,
+    "w_tag": 1.0
+   },
+   "ease": {
+    "grid": {
+     "lam": [
+      300.0
+     ]
+    }
+   },
+   "ials": {
+    "grid": {
+     "alpha": [
+      5.0
+     ],
+     "factors": [
+      16
+     ],
+     "reg": [
+      0.1
+     ]
+    },
+    "iterations": 3
+   },
+   "pop_recent": {
+    "grid": {
+     "days": [
+      30
+     ]
+    }
+   },
+   "popularity": {},
+   "sasrec": {
+    "batch": 512,
+    "blocks": 2,
+    "dropout": 0.2,
+    "grid": {
+     "d": [
+      32
+     ]
+    },
+    "heads": 2,
+    "lr": 0.001,
+    "max_epochs": 2,
+    "max_minutes": 40,
+    "maxlen": 50,
+    "n_neg": 256,
+    "patience": 2
+   },
+   "two_tower": {
+    "batch": 1024,
+    "content": true,
+    "grid": {
+     "d": [
+      32
+     ]
+    },
+    "lr": 0.001,
+    "max_epochs": 2,
+    "max_minutes": 30,
+    "maxlen": 50,
+    "patience": 2,
+    "tau": 0.05
+   }
+  },
+  "scale": {
+   "max_recommendations": 100000,
+   "name": "smoke",
+   "sample_seed": 42
+  },
+  "spark": {
+   "checkpoint_dir": "data/spark-checkpoint",
+   "driver_memory": "4g",
+   "hadoop_aws_version": "3.4.1",
+   "local_dir": "data/spark-tmp",
+   "master": "local[8]",
+   "shuffle_partitions": 16
+  },
+  "split": {
+   "t_test": "2022-11-01",
+   "t_val": "2022-09-01"
+  },
+  "storage": {
+   "backend": "s3",
+   "bucket": "steam-rec",
+   "checkpoint_root": null,
+   "local_root": "data/lake",
+   "staging_dir": "data/staging"
+  }
+ }
+}

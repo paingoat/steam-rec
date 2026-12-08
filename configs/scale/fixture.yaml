@@ -1,0 +1,8 @@
+# Tiny synthetic dataset (scripts/infra/make_fixture.py) for the Docker cluster on a 16 GB laptop: proves the
+# distributed path (2 workers, SILO, Airflow) end to end in minutes. Metrics are meaningless.
+scale: {name: fixture, max_recommendations: null}
+eval: {max_eval_users: 300}
+gold: {demo_users: 50}
+model:
+  als: {grid: {rank: [8], regParam: [0.1], alpha: [5.0], maxIter: [3]}}
+  cb: {grid: {w_desc: [0.3]}, desc_min_df: 1}
