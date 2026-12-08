@@ -35,7 +35,9 @@ dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute t
 ## Nhánh streaming (Kafka) — đọc `docs/streaming-kafka.md` trước khi làm
 
 - Code streaming đặt trong `streaming/` (docker-compose trong `infra/stream/`); hiển thị web thì thêm adapter trong `web/`.
-- **Không sửa `src/steam_rec/`** hay `configs/`: chỉ đọc kết quả batch (top-K, catalog) và file replay `data/replay/`.
+- **Không sửa `src/steam_rec/`** hay `configs/`: chỉ đọc kết quả batch (catalog, top-K) và file trong `data/replay/`.
+- Hit-rate dùng `data/replay/topk_stream.parquet` (v3: SASRec + ALS, che lịch sử trước 01/11/2022), **không** dùng
+  `topk/` của bundle demo (che cả review giai đoạn test nên hit-rate luôn bằng 0).
 - Không cần Colab/MinIO: dữ liệu lấy từ HF public `paingoat/steam-rec-demo` (lệnh trong doc).
 
 ## Google Colab CLI
