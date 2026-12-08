@@ -205,7 +205,8 @@ services:
     environment:
       STEAM_REC_CORS: http://localhost:3000,http://127.0.0.1:3000
     volumes: [../data/lake:/opt/steam-rec/data/lake:ro]
-    ports: ["127.0.0.1:8000:8000"]
+    # also publishes web-frontend's 3000: the frontend shares this network namespace (see below)
+    ports: ["127.0.0.1:8000:8000", "127.0.0.1:3000:3000"]
     mem_limit: ${WEB_BACKEND_MEM_LIMIT:?}
     memswap_limit: ${WEB_BACKEND_MEM_LIMIT:?}
     healthcheck:
@@ -225,7 +226,9 @@ services:
     profiles: [web]
     container_name: steam-rec-web-frontend
     depends_on: {web-backend: {condition: service_healthy}}
-    ports: ["127.0.0.1:3000:3000"]
+    # Same network namespace as web-backend: NEXT_PUBLIC_API_URL=http://localhost:8000 is used both by the browser
+    # (host port) and by server-side rendering inside this container, without changing web/ code.
+    network_mode: "service:web-backend"
     mem_limit: ${WEB_FRONTEND_MEM_LIMIT:?}
     memswap_limit: ${WEB_FRONTEND_MEM_LIMIT:?}
     restart: unless-stopped

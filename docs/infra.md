@@ -26,7 +26,7 @@ dùng chung với nhánh streaming (Kafka) nằm ở [`docs/infra-contract.md`](
 | (mặc định) | `silo`, `silo-init` (tạo 2 bucket rồi ngủ, khoảng 2 MB) | 512m + 32m | console 127.0.0.1:9001 |
 | `spark` | `spark-master`, `spark-worker-1`, `spark-worker-2` (mỗi worker 1 core) | 320m + 2 × 1280m | master 127.0.0.1:8080, worker :8081 / :8082 |
 | `airflow` | `airflow-db` (Postgres), `airflow` (api-server, scheduler, dag-processor, triggerer và driver Spark). Kéo theo cả `spark` | 192m + 2048m | Airflow 127.0.0.1:8088, driver :4040 |
-| `web` | `web-backend` (FastAPI, đọc `data/lake`, env `demo`), `web-frontend` (Next.js) | 768m + 384m | 127.0.0.1:3000, API :8000 |
+| `web` | `web-backend` (FastAPI, đọc `data/lake`, env `demo`), `web-frontend` (Next.js) | 2048m + 384m | 127.0.0.1:3000, API :8000 |
 | `client` | `spark-client`: driver một lần, chạy qua `scripts/infra/run.sh` | 1152m | driver 127.0.0.1:4041 |
 
 Ba image tự build:
@@ -64,7 +64,7 @@ scripts/infra/up.sh --build web             # web demo riêng (cần bundle demo
 - Tổ hợp gợi ý:
   - `spark`: chụp UI và chạy pipeline fixture, khoảng 3,4 GB (+1,1 GB khi có driver `run.sh`);
   - `airflow` (gồm cả spark): chạy DAG, khoảng 5,7 GB. Cần đóng bớt ứng dụng nếu RAM trống ít hơn;
-  - `web`: chạy riêng, khoảng 1,7 GB.
+  - `web`: chạy riêng, khoảng 3 GB (gồm SILO).
 - **`mem_limit` là lớp bảo vệ chính.** Mọi service có `mem_limit = memswap_limit` (container không lấn sang swap
   của máy). `scripts/local/guard.sh` **không** giới hạn được container, vì Docker daemon chạy chúng ngoài cgroup
   của nó. `guard.sh` chỉ dùng cho tiến trình chạy trên host (pytest…).
@@ -87,6 +87,8 @@ scripts/infra/up.sh --build web             # web demo riêng (cần bundle demo
   | `spark-client` (driver) | 951 MiB | 1152m |
   | `spark-master` | 220 MiB | 320m |
   | `silo` | 322 MiB | 512m |
+  | `web-backend` | 1737 MiB (ổn định 1,52 GiB: Demo nạp 180k user, 30k game vào RAM) | 2048m. Bản 768m bị OOM-kill lúc khởi động |
+  | `web-frontend` | 83 MiB | 384m |
 
   Test `tests/unit/test_infra_sizes.py` kiểm tra các ràng buộc này cho cả `.env.local` lẫn `.env.vps`.
 
@@ -124,4 +126,8 @@ scripts/infra/up.sh --build web             # web demo riêng (cần bundle demo
   (`STEAM_REC_S3A_JARS_IN_IMAGE=1`), nên không tải ivy lúc chạy và executor có cùng jar.
 - Airflow nằm trong venv riêng, cài theo constraints chính thức. Pipeline giữ venv đã khoá của nó, nên hai bên
   không xung đột phiên bản.
+- `web-frontend` dùng chung network namespace với `web-backend` (`network_mode: service:web-backend`).
+  `NEXT_PUBLIC_API_URL=http://localhost:8000` được dùng ở cả trình duyệt lẫn lúc render phía server (SSR). Nếu tách
+  container, SSR gọi `localhost:8000` sẽ trỏ vào chính container frontend và bị `ECONNREFUSED`. Cách này không phải
+  sửa code `web/`. Cổng 3000 vì vậy được publish trên service `web-backend`.
 - Không cần pool: DAG đặt `max_active_runs=1` và `max_active_tasks=1`, nên mỗi lúc chỉ có một driver.
