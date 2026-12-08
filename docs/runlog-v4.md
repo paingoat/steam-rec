@@ -23,3 +23,24 @@ val warm ≥ 0,98 × SASRec.
 | 2026-12-09 00:14 | 3 — fit.sasrec | đang chạy | SASRec A (6 epoch, 324 s): test warm ndcg@20 0,0928 (= v3), full 0,0789, cold 0. Đang refit B. |
 | 2026-12-09 00:30 | 3 — fit | đang chạy | sasrec xong (B: warm 0,0978 ≈ v3 0,0980, full 0,0833). EASE A: warm 0,0661 (= v3), full 0,0566; đang refit B. Tiếp: cb_ext, two_tower_cold, pop_recent_ext, pop_recent, ials. |
 | 2026-12-09 00:46 | 3 — fit | đang chạy | Xong: ease (B), cb_ext, two_tower_cold, pop_recent_ext. Test cold ndcg@20: **pop_recent_ext B 0,347** (game mới đang hot của tháng 10 chiếm phần lớn target lạnh; A chỉ 0, vì A không thấy dữ liệu val), cb_ext 0,012, two_tower_cold ~0,001 (early stop ở epoch 1: ID-dropout làm warm val giảm dần, nên phần content gần như chưa học). Client `exec` của pop_recent treo trước khi chạy → kill đúng PID, orchestrator chạy lại. CU 6,4. |
+| 2026-12-09 01:06 | 4 — report | **xong** | Mọi phase xong, VM đã stop (`sessions` trống). Tổng CU **15,2** (173,45 → 158,29; gồm ~4 CU VM chạy không lúc bootstrap treo). Báo cáo: `reports/benchmark_v4.md`, `reports/v4/*.json`. |
+
+## Kết quả (test, CI 95% bootstrap; chi tiết `reports/benchmark_v4.md`)
+
+| Hệ (protocol B, refit train+val) | warm ndcg@20 | full ndcg@20 | cold ndcg@20 | Δ full so với SASRec |
+|---|---|---|---|---|
+| SASRec | 0,0978 [0,0964; 0,0990] | 0,0833 [0,0822; 0,0845] | 0 | — |
+| **H1: RRF SASRec + 0,25·EASE** (được chọn trên val) | **0,1004** | 0,0855 | 0 | +0,0022 [+0,0017; +0,0028] |
+| H2: H1 + 1 slot `pop_recent_ext` (xu hướng toàn catalog) | 0,0986 | **0,0943** | 0,0640 | **+0,0110 [+0,0104; +0,0117]** |
+| H2: H1 + 1 slot `two_tower_cold` | 0,0986 | 0,0857 | 0,0093 | +0,0024 |
+| `pop_recent_ext` đơn lẻ | 0,0331 | 0,0842 | **0,3471** | +0,0009 (không ý nghĩa) |
+| `cb_ext` (content) | 0,0140 | 0,0141 | 0,0120 | −0,0692 |
+
+Nhận xét:
+1. **Warm-only** tái lập v3 (SASRec A 0,0928, EASE 0,0661, iALS 0,0566). Mọi model CF mất khoảng 15% khi chuyển sang **full** (SASRec B 0,0978 → 0,0833); **cold-only** = 0 đúng như định nghĩa.
+2. **Cold-only:** target lạnh ở test gần như toàn là game mới phát hành (cold-new). Popularity gần đây trên toàn catalog (`pop_recent_ext`, B) bắt được 0,347. Model content yếu: cb_ext 0,012, two_tower_cold khoảng 0,001; Two-Tower ID-dropout early stop ở epoch 1.
+3. **Hybrid chọn theo quy tắc chốt trước (val A) là H1** (RRF SASRec + EASE): cải thiện nhỏ nhưng có ý nghĩa ở mọi view warm/full, cả A lẫn B.
+4. **Hạn chế của bước chọn:** val không có tín hiệu lạnh (chỉ 1.482 user; game phát hành sau t_val bị loại; protocol A không thấy độ phổ biến của tháng 9–10). Vì vậy quy tắc không chọn H2 + `pop_recent_ext`, dù trên test B biến thể này tăng full +0,011 (≈ +13%) mà warm chỉ giảm 1,8% so với H1. Đây là **quan sát hậu kiểm**, cần xác nhận bằng val kiểu rolling (refit tới t_val, chấm cửa sổ ngay sau đó) trước khi chọn chính thức cho production.
+5. H3 blend với β ≤ 0,75 không chèn được game lạnh nào: β/(60+1) < 1/(60+20). Lưới β nên mở rộng lên > 1 ở lần sau.
+
+**Đề xuất production:** SASRec + EASE (RRF, w=0,25) cho phần warm, cộng 1 slot "game mới đang hot" từ `pop_recent_ext` refit hằng ngày. Cần kiểm chứng lại bằng val rolling (mục 4).
