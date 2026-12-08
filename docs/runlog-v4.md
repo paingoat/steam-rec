@@ -18,3 +18,6 @@ val warm ≥ 0,98 × SASRec.
 |---|---|---|---|
 | 2026-12-08 | 0 — code | xong | PR #6 (infra) đã merge vào main. Nhánh `feat/eval-v4`. 11 unit test mới, gồm end-to-end fit → rescore → report (numpy) và stage targets trên Spark. Thêm `v4.fit.ials`. Bước tiếp: xin A100. |
 | 2026-12-08 23:45 | 1 — VM | đang chạy | A100 thường có ở lượt 4/30 (23:16). Bootstrap lần 1 lỗi SSL; lần 2 client `colab exec` treo 27 phút dù `--timeout 900` → kill đúng PID client, orchestrator tự thử lại. CU đã tiêu ~4 (173,45 → 169,47). |
+| 2026-12-08 23:51 | 1 — Drive | xong | Sửa `drivemount.sh` (mount nhầm session v3, `c001068`); agent bấm Allow qua Chrome (tài khoản quan), mount OK. |
+| 2026-12-09 00:08 | 2 — dry, targets, rescore | xong | `v4.dry` qua (2k user). Targets: 46.418 item mở rộng (15.703 game lạnh); test: warm 100k (đúng user v3), full 100k, cold 86.345 user (91.168 target lạnh vs 189.631 warm). **Gate rescore qua tuyệt đối**: top-K A của v3 chấm lại khớp v3 cho mọi model, target warm trùng 100%. Lưu ý: val chỉ có 1.482 user có target lạnh (94.156 review val rơi vào game phát hành sau t_val nên bị loại) → tune hybrid cho cold trên val có ít tín hiệu. CU 2,4. |
+| 2026-12-09 00:14 | 3 — fit.sasrec | đang chạy | SASRec A (6 epoch, 324 s): test warm ndcg@20 0,0928 (= v3), full 0,0789, cold 0. Đang refit B. |
