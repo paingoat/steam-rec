@@ -15,4 +15,33 @@ Ba quy tắc:
 2. Không sửa `src/steam_rec/`, `configs/`, `scripts/colab/`, `scripts/demo/`.
 3. Phát lại hết replay thì hit-rate phải khớp `data/replay/stream_manifest.json["reference_hit_rate"]`.
 
-<!-- Khi đã có code: thêm mục "Chạy từ đầu" (compose -> producer -> stream_job -> dashboard) và "Dọn checkpoint". -->
+## Chạy từ đầu
+
+```bash
+scripts/infra/net.sh                                              # network ngoài steam-rec-net
+docker compose -f infra/stream/docker-compose.yml up -d           # kafka + topic steam.reviews + kafka-ui (:8090)
+uv run --group stream python -m streaming.producer --rate 0       # phát hết replay (~25 s, 2.284.830 message)
+docker compose -f infra/stream/docker-compose.yml run --rm stream-job --once   # Spark, ~6 phút -> data/stream/
+uv run python -m streaming.check_reference                        # phải in "OK: exact match"
+```
+
+Bỏ `--once` để job chạy liên tục, rồi phát với `--rate 1000` để đo độ trễ thật. Với `--once` sau khi đã phát
+xong, độ trễ trong `metrics` chỉ là thời gian message nằm chờ trong topic.
+
+Spark chỉ chạy trong container (Windows không có winutils). Test Spark chạy như sau:
+
+```bash
+docker run --rm -v "$PWD:/app" --entrypoint sh steam-rec-stream-job:spark-4.0.5 \
+  -c "pip install -q pytest pyarrow && python -m pytest tests/stream -q -p no:cacheprovider"
+```
+
+## Dọn checkpoint
+
+Checkpoint (`data/stream/_checkpoint/`) ghi lại offset Kafka đã đọc. Muốn chạy lại từ đầu thì xoá **cả**
+`data/stream/` và topic, để mỗi review chỉ đi qua đúng một lần:
+
+```bash
+rm -rf data/stream
+docker exec steam-rec-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --delete --topic steam.reviews
+docker compose -f infra/stream/docker-compose.yml up kafka-init   # tạo lại topic trống
+```

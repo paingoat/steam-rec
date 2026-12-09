@@ -76,6 +76,29 @@ services:
     memswap_limit: 512m
     restart: unless-stopped
 
+  # Spark Structured Streaming job (streaming/stream_job.py). Not started by a plain `up`; run it with
+  #   docker compose -f infra/stream/docker-compose.yml run --rm stream-job [--once]
+  # Repo is mounted at /app: reads data/replay/, writes data/stream/ on the host.
+  stream-job:
+    build: ./spark
+    image: steam-rec-stream-job:spark-4.0.5
+    container_name: steam-rec-stream-job
+    profiles: ["job"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+    working_dir: /app
+    volumes:
+      - ../..:/app
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      SPARK_DRIVER_MEMORY: ${STREAM_DRIVER_MEMORY:-2g}
+    entrypoint: ["python", "-m", "streaming.stream_job"]
+    ports:
+      - "127.0.0.1:4041:4040"  # Spark UI (4040 on the host is the main branch's driver)
+    mem_limit: 3g
+    memswap_limit: 3g
+
 volumes:
   kafka-data:
 
