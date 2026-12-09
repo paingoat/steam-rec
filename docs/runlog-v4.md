@@ -44,3 +44,66 @@ Nhận xét:
 5. H3 blend với β ≤ 0,75 không chèn được game lạnh nào: β/(60+1) < 1/(60+20). Lưới β nên mở rộng lên > 1 ở lần sau.
 
 **Đề xuất production:** SASRec + EASE (RRF, w=0,25) cho phần warm, cộng 1 slot "game mới đang hot" từ `pop_recent_ext` refit hằng ngày. Cần kiểm chứng lại bằng val rolling (mục 4).
+
+## v4.1 — hoàn thiện theo plan (2026-12-09)
+
+Plan: `~/.claude/plans/ho-n-thi-n-v4-r-i-validated-cosmos-of-2c800648-9613-4489-b138-51bb94707c9e.md`. Code `98c6e20`.
+
+Phần bổ sung:
+- **Model:** `cb_emb_ext` (item-kNN v3 trên 46k item mở rộng), `two_tower` (v3, có chấm item lạnh; kiêm gate tái lập v3),
+  `two_tower_cold_fx` (ID-dropout 0,5, số epoch cố định của v3).
+- **Hybrid:**
+  - H1 thêm Two-Tower và được chọn theo val full;
+  - H3 mở rộng β > 1;
+  - H4 là model đơn lẻ;
+  - H5 dùng slot thích ứng theo tỉ lệ game mới trong lịch sử user;
+  - H6 `new_hot`: slot "game mới đang hot", định nghĩa theo ngày phát hành (review tích cực đầu tiên) bất kể game có
+    nằm trong lõi hay không, nên val có tín hiệu.
+- **Báo cáo:** thêm @10, coverage, Δ warm.
+- **Code phụ trợ:**
+  - stage `v4-weights` (SASRec B kèm `state_dict`);
+  - `trap` stop VM trong `overnight.sh`.
+
+Lệnh chạy:
+
+```
+VER=v4 V4SET=b V4_CU_CAP=18 VM_ROUNDS=30 VM_SLEEP=60 KEEP_VM_ON_FAIL=1 scripts/colab/overnight.sh
+```
+
+Profile quan, A100. Số dư lúc bắt đầu: 158,29 CU.
+
+| Thời điểm (UTC+7) | Phase | Trạng thái | Ghi chú |
+|---|---|---|---|
+| 2026-12-09 17:08 | 1 — VM | chờ A100 | 3/30 lượt đều 503 (Service Unavailable), tự thử lại mỗi ~4 phút. CU 0 (158,29). |
+| 2026-12-09 17:20 | 1 — VM | xong | A100 thường có ở lượt 7/30. Bootstrap `98c6e20` OK. |
+| 2026-12-09 17:24 | 1 — Drive | xong | OAuth qua Chrome (quan): Google đòi xác minh 2 bước, chủ dự án bấm trên điện thoại; agent bấm "Tiếp tục". `drivemount.sh enter` báo lỗi nhưng `status.py` thấy DRIVE True → chạy lại orchestrator. |
+| 2026-12-09 17:24 | 2 — dry2 | đang chạy | 2k user, 1 epoch: two_tower, cb_emb_ext, two_tower_cold_fx, weights.sasrec, report (force). Usage 9,59 CU/giờ. |
+| 2026-12-09 17:38 | 3 — fit | đang chạy | dry2 qua. two_tower xong: gate tái lập v3 qua (A warm 0,066108 = v3), cold A 0,0062. cb_emb_ext A: cold test 0,0110 (val cold 0,029); đang refit B. CU 2,2 (156,08). |
+| 2026-12-09 17:53 | 4 — report2 | đang chạy | two_tower_cold_fx xong. weights.sasrec: refit B tái lập đúng (lệch 0), `state_dict` lưu ở `v4/weights/sasrec_B.pt` (Drive). Report: tune hybrid 37 s, protocol A 153 s, đang chạy B. CU 4,6 (153,70). |
+| 2026-12-09 17:54 | 5 — xong | **xong** | report2 xong, tải báo cáo, VM đã stop (`sessions` trống). Tổng **4,6 CU** (158,29 → 153,70). Gate: H1 khớp v4.0 (A warm 0,0948; B full 0,0855), model cũ giữ nguyên số, SASRec B refit lệch 0 (`state_dict` 16,8 MB: `v4/weights/sasrec_B.pt` trên Drive, SHA-256 trong `reports/v4/sasrec_B.json`). |
+
+### Kết quả v4.1 (test B, ndcg@20; chi tiết `reports/benchmark_v4.md`, tóm tắt `reports/v4-tom-tat.md`)
+
+1. **Model content mới vẫn yếu với game lạnh.**
+   - Cold ndcg@20: `cb_emb_ext` 0,011; `two_tower` (v3 cộng content lạnh) 0,006; `two_tower_cold_fx` 0,003.
+   - Để so sánh, popularity game mới (`pop_recent_ext`) đạt 0,347.
+   - Cho Two-Tower học đủ epoch không giúp được, vì ID-dropout làm giảm warm mà cold không tăng.
+2. **H1 vẫn là hệ được chọn trên thực tế.**
+   - Theo quy tắc, v4.1 chọn `H5_adaptive:new_hot90(2)`. Trên val, hệ này chỉ hơn H1 0,00006, tức là hoà.
+   - Trên test B: full 0,0857 so với H1 0,0855.
+   - H1 chọn theo val full vẫn ra EASE 0,25 và Two-Tower 0, nên thêm Two-Tower vào RRF không giúp.
+3. **Slot "game mới đang hot" (H2 + `new_hot`/`pop_recent_ext`, m = 1):**
+   - test B: full +0,011 [+0,0104; +0,0117] so với SASRec, warm 0,0986 (−1,8% so với H1);
+   - test A: không lợi (0,0803 so với H1 0,0806), vì model A chỉ thấy dữ liệu đến t_val nên không biết game phát hành tháng 9–10;
+   - val: −0,0003.
+4. **Vì sao val không xác nhận được slot này (bảng chẩn đoán):**
+   - Ở val, phần lớn game mới phát hành đã nằm trong index CF: 949 trong index, 464 lạnh, nên SASRec đã tự gợi ý được.
+   - Ở test thì ngược lại: 281 trong index, 1.199 lạnh.
+   - Lợi ích của slot vì thế phụ thuộc vào việc index CF cũ đến đâu khi phục vụ, tức là chu kỳ retrain. Đánh giá offline với
+     một mốc cố định không trả lời được câu này. Cần A/B hoặc mô phỏng theo chu kỳ retrain thật.
+5. **H3 (trộn theo hạng) là kiểu "tất cả hoặc không":**
+   - β < 0,76: không chèn game lạnh nào.
+   - β ≥ 1: game lạnh chiếm phần đầu list; val warm 0,095 → 0,069 (β = 1), rồi về khoảng 0 khi β ≥ 1,5.
+   - Slot cố định (H2) là cách trộn hợp lý hơn.
+   - H4 (Two-Tower lạnh đơn lẻ) cho val warm 0,074–0,081, dưới ngưỡng 0,0936.
+6. **Không chạy `spark_a`:** CF chỉ cho warm và đã có trong benchmark v3; cold = 0 theo định nghĩa.
