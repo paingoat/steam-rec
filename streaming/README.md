@@ -28,6 +28,21 @@ uv run python -m streaming.check_reference                        # phải in "O
 Bỏ `--once` để job chạy liên tục, rồi phát với `--rate 1000` để đo độ trễ thật. Với `--once` sau khi đã phát
 xong, độ trễ trong `metrics` chỉ là thời gian message nằm chờ trong topic.
 
+Demo live (3 terminal):
+
+```bash
+docker compose -f infra/stream/docker-compose.yml run --rm stream-job            # job chạy liên tục
+uv run --group stream python -m streaming.producer --rate 5000                   # ~8 phút cho cả replay
+uv run --group stream streamlit run streaming/dashboard.py                       # http://localhost:8501
+```
+
+Benchmark (topic riêng `steam.bench`, không đụng `data/stream/`), kết quả và báo cáo trong
+[`docs/streaming-report.md`](../docs/streaming-report.md):
+
+```bash
+uv run --group stream python -m streaming.benchmark --rates 100,1000,5000 --seconds 90   # -> data/bench/results.json
+```
+
 Spark chỉ chạy trong container (Windows không có winutils). Test Spark chạy như sau:
 
 ```bash

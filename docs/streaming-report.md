@@ -1,0 +1,97 @@
+# Báo cáo nhánh streaming (Kafka + Spark Structured Streaming)
+
+Đặc tả và dữ liệu: [`streaming-kafka.md`](streaming-kafka.md). Cách chạy: [`streaming/README.md`](../streaming/README.md).
+Số đo dưới đây lấy ngày 10/12/2026 trên laptop Windows 11 (Docker Desktop, 12 luồng, 8 GB RAM cho Docker).
+
+## 1. Kiến trúc
+
+```
+data/replay/replay_test.parquet ──► producer.py ──► Kafka topic steam.reviews ──► stream_job.py (Spark 4.0.5) ──► data/stream/
+  (2.284.830 review 01/11–31/12/22)  JSON, key=user_id   3 partition, KRaft 1 node    foreachBatch, local[2]        hot / hitrate / metrics
+                                     sent_at = giờ gửi                               + top-20 tĩnh (topk_stream)         │
+                                                                                     + checkpoint offset Kafka           ▼
+                                                                                                         dashboard.py (Streamlit)
+```
+
+| Thành phần | File | Ghi chú |
+|---|---|---|
+| Kafka (KRaft) + Kafka UI | `infra/stream/docker-compose.yml` | 1 broker, heap 512 MB, topic `steam.reviews` 3 partition do `kafka-init` tạo |
+| Producer | `streaming/producer.py` | phát theo thứ tự `date`, `--rate` sự kiện/giây, idempotent (`acks=all`) |
+| Stream job | `streaming/stream_job.py` | container `stream-job` (profile `job`), Spark `local[2]`, driver 2 GB, micro-batch ≤ 50.000 message |
+| Kiểm tra đáp án | `streaming/check_reference.py` | so với `stream_manifest.json["reference_hit_rate"]`, exit 1 nếu lệch |
+| Dashboard | `streaming/dashboard.py` | Streamlit, tự làm mới 5 s, tên game từ `catalog.parquet` |
+| Benchmark | `streaming/benchmark.py` | topic riêng `steam.bench`, lấy mẫu `docker stats` |
+
+**Message** (value JSON, key = `user_id`):
+`{"user_id": 1304, "app_id": 331470, "is_recommended": true, "hours": 175.1, "date": "2022-11-01", "sent_at": "2026-12-10T09:00:00.123Z"}`
+
+**Mỗi micro-batch** ghi 3 bảng nhỏ vào `data/stream/<bảng>/batch_id=NNNNNN/`:
+
+| Bảng | Cột | Dùng cho |
+|---|---|---|
+| `hot` | `date, app_id, reviews, positives` | cộng các batch → game hot trong cửa sổ N ngày theo event time |
+| `hitrate` | `week, model, events, hits` | cộng các batch → hit-rate theo mô hình × tuần (thứ Hai) |
+| `metrics` | `rows, start, end, latency_p50/p95/max_ms, date_min, date_max` | throughput và độ trễ (= lúc batch xong − `sent_at`) |
+
+**Exactly-once:** checkpoint của Spark lưu offset Kafka của từng batch. Batch bị chạy lại sau khi crash sẽ ghi đè đúng
+thư mục `batch_id` của nó (mode `overwrite`) thay vì ghi thêm, nên cộng các bảng không bao giờ đếm trùng. Hit-rate
+join luồng với bảng tĩnh `(user_id, model) → mảng top-20` (400.000 dòng, cache trong RAM) rồi `array_contains`.
+
+## 2. Đúng: hit-rate khớp đáp án
+
+Phát lại toàn bộ replay một lần, `check_reference.py` in `OK: exact match` cho cả 4 mô hình **và** từng tuần, trong
+cả ba kịch bản:
+
+1. Phát hết vào topic rồi chạy job `--once` (46 batch).
+2. **Kill job giữa chừng** (`docker kill` lúc đang ở batch 13), rồi chạy lại: job resume từ batch 13, không mất, không trùng.
+3. **Live:** job chạy liên tục trong khi producer phát 5.000 review/s.
+
+| Mô hình | Sự kiện được tính | Hit | Hit-rate online | Recall@20 offline (test B) |
+|---|---|---|---|---|
+| SASRec | 160.151 | 28.991 | **0.1810** | 0.2187 |
+| EASE | 160.151 | 22.436 | **0.1401** | 0.1579 |
+| ALS | 160.151 | 18.271 | **0.1141** | 0.1303 |
+| pop_recent | 160.151 | 18.116 | **0.1131** | 0.1456 |
+
+- Hit-rate online thấp hơn Recall@20 offline: offline chỉ chấm user/game "warm" và lấy trung bình theo user, còn luồng
+  tính theo từng review và có cả game mới ra. Thứ tự các mô hình cá nhân hoá vẫn giữ nguyên: SASRec > EASE > ALS.
+- **Tuần 21/11 (Steam Autumn Sale)**, lượng review gấp khoảng 4 lần tuần thường: hit-rate của `pop_recent` tăng gấp đôi
+  (0,075 → 0,164), SASRec tăng (0,152 → 0,209), còn EASE và ALS giảm. Đây là loại thay đổi mà giám sát online bắt
+  được nhưng điểm offline không thấy. Ngoài tuần đó, hit-rate gần như phẳng trong 2 tháng, dù top-20 là ảnh chụp tĩnh.
+
+![Dashboard lúc producer đang phát 5.000 review/s](img/stream-dashboard.png)
+
+*Dashboard chụp lúc live (đã qua 1,07 triệu review, tới ngày 26/11): game hot 3 ngày gần nhất, hit-rate theo tuần
+(tuần sale vừa xuất hiện), throughput và độ trễ từng batch.*
+
+## 3. Benchmark
+
+`uv run --group stream python -m streaming.benchmark --rates 100,1000,5000 --seconds 90` (thêm một vòng 20.000/s × 30 s).
+Mỗi rate: topic mới, job chạy liên tục, producer phát `rate × seconds` review, đợi job xử lý hết. Job ghi output vào
+`/tmp` trong container (xem mục 4). CPU 100% = 1 luồng.
+
+| Rate đặt (review/s) | Review | Batch | Producer thực | End-to-end | Thời gian batch TB | p50 độ trễ | p95 độ trễ | CPU job TB / max | RAM job max | CPU Kafka TB | RAM Kafka max |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 100 | 9.000 | 135 | 99 | 96 | 0,44 s | 0,77 s | 1,99 s | 140% / 226% | 2,8 GiB | 18% | 679 MiB |
+| 1.000 | 90.000 | 150 | 986 | 963 | 0,38 s | 0,68 s | 1,88 s | 154% / 300% | 1,9 GiB | 27% | 700 MiB |
+| 5.000 | 450.000 | 134 | 4.935 | 4.819 | 0,44 s | 0,76 s | 1,87 s | 148% / 245% | 2,8 GiB | 30% | 696 MiB |
+| 20.000 | 600.000 | 34 | 19.293 | 18.044 | 0,66 s | 1,0 s | 5,1 s | 217% / 450% | 1,6 GiB | 18% | 633 MiB |
+
+- Từ 100 đến 5.000 review/s, job theo kịp hoàn toàn. Độ trễ gần như không đổi (p50 ≈ 0,7 s, p95 ≈ 1,9 s) vì nó bị
+  chi phối bởi chi phí cố định của mỗi micro-batch (~0,4 s: đọc Kafka, join top-20, ghi 3 file Parquet), không phải
+  bởi lượng dữ liệu. Batch được kích hoạt liên tục nên độ trễ ≈ thời gian chờ batch hiện tại xong + thời gian batch kế.
+- Ở 20.000 review/s job vẫn xử lý được ~18.000/s nhưng p95 tăng lên 5,1 s: gần ngưỡng bão hoà của `local[2]`.
+  Chạy `--once` trên backlog đầy (batch 50.000 dòng) cho 11.000–16.000 review/s (ghi qua bind mount).
+- "Độ trễ" là từng batch tính p50/p95 trên các review của nó, rồi gộp các batch theo trọng số số dòng; đây là xấp xỉ
+  sát của p50/p95 trên từng review.
+- RAM của job (1,6–2,9 GiB) chủ yếu là JVM driver 2 GB và bảng top-20 cache; Kafka dùng ~700 MiB trong giới hạn 1 GiB.
+
+## 4. Hạn chế và ghi chú
+
+- **Docker Desktop (Windows/macOS):** ghi `data/stream/` qua bind mount tốn thêm khoảng 4 s mỗi batch (đã đo: cùng
+  luồng 200 review/s, p50 ≈ 1 s khi ghi trong container và ≈ 11 s qua bind mount; chuyển riêng checkpoint vào container
+  không đỡ). Vì vậy benchmark ghi trong container. Demo live trên Windows (dashboard đọc bind mount) có p50 ≈ 5–6 s,
+  p95 ≈ 7–8 s ở 5.000 review/s. Trên Ubuntu, bind mount là native nên không có chi phí này.
+- Mỗi batch ghi 3 thư mục nhỏ, nên chạy lâu sẽ có nhiều file nhỏ. Với 2 tháng replay chỉ là vài trăm thư mục; chạy
+  thật thì cần job gộp (compaction) định kỳ hoặc ghi vào bảng Delta/Postgres.
+- Top-20 là ảnh chụp tĩnh ngày 01/11/2022; streaming chỉ tra cứu và đo, không tính lại gợi ý.

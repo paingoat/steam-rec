@@ -25,6 +25,7 @@ steam-rec = "steam_rec.cli:app"
 dev = ["pytest>=8", "ruff>=0.8"]
 stream = [
     "confluent-kafka>=2.6",
+    "streamlit>=1.40",
 ]
 web = [
     "fastapi>=0.165.0",
