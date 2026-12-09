@@ -32,10 +32,21 @@ NS = "v4dry" if DRY else "v4"
 K = 20
 LW, LC = 50, 20
 VAL_USERS = 2000 if DRY else 20000
-COLD_SOURCES = ["cb_ext", "two_tower_cold", "pop_recent_ext"]
-V4_MODELS = ["sasrec", "ease", "cb_ext", "two_tower_cold", "pop_recent_ext", "pop_recent", "ials"]
+COLD_SOURCES = ["cb_ext", "cb_emb_ext", "two_tower", "two_tower_cold", "two_tower_cold_fx", "pop_recent_ext"]
+V4_MODELS = ["sasrec", "ease", "cb_ext", "two_tower_cold", "pop_recent_ext", "pop_recent", "ials",
+             "two_tower", "cb_emb_ext", "two_tower_cold_fx"]
 NEW = {"cb_ext": {"w_tag": 1.0, "w_emb": 0.5}, "pop_recent_ext": {"days": 30}}
+SAVE_STATE = {"two_tower", "two_tower_cold_fx", "sasrec"}   # torch weights kept (v4/weights/) when these are fit
 REF = "sasrec"
+# hybrid grids (validation, protocol A)
+H1_EASE, H1_TT = (0.0, 0.25, 0.5, 1.0), (0.0, 0.25, 0.5)
+H2_M = (1, 2, 3, 4, 6)
+H3_BETA = (0.1, 0.2, 0.35, 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0)
+H5_MMAX = (2, 4, 6, 10)
+NEW_HOT_D = (30, 60, 90)          # "new release" = first positive review within D days before the cut-off
+NEW_HOT_DAYS = 30                 # popularity window of the new_hot list
+REL_WINDOW = 180                  # H5: share of a user's history released within this many days before the cut-off
+WARM_FLOOR = 0.98                 # selection rule: val warm ndcg >= WARM_FLOOR x SASRec
 
 
 def _day(s) -> int:
@@ -181,19 +192,38 @@ class V4Data:
             self._emb = np.vstack([self.d3.item_emb(), cold]).astype(np.float32)
         return self._emb
 
+    def x_tag_ext(self):
+        """TF-IDF of tags ∪ genres over the extended item space (rows = item_idx)."""
+        from steam_rec.models.cb_ext import tag_tfidf
+
+        genres = self.items["genres"] if "genres" in self.items else [None] * self.n_ext
+        return tag_tfidf([list(a if a is not None else []) + list(b if b is not None else [])
+                          for a, b in zip(self.items["tags"], genres, strict=True)])
+
+    def daily(self) -> pd.DataFrame:
+        if getattr(self, "_daily", None) is None:
+            self._daily = gc.read_parquet(self.ctx, self.ctx.art(NS, "inputs", "daily"))
+        return self._daily
+
+    def rel(self) -> np.ndarray:
+        """Release proxy per extended item: day of its first positive review (all users)."""
+        if getattr(self, "_rel", None) is None:
+            self._rel = release_day(self.daily(), self.n_ext)
+        return self._rel
+
     def hooks(self, model: str) -> dict:
         if model == "cb_ext":
-            from steam_rec.models.cb_ext import item_matrix, tag_tfidf
+            from steam_rec.models.cb_ext import item_matrix
 
-            tags = [list(a if a is not None else []) + list(b if b is not None else [])
-                    for a, b in zip(self.items["tags"], self.items.get("genres", [None] * self.n_ext), strict=True)]
             p = NEW["cb_ext"]
-            return {"z": item_matrix(tag_tfidf(tags), self.emb_ext(), p["w_tag"], p["w_emb"])}
-        if model == "two_tower_cold":
+            return {"z": item_matrix(self.x_tag_ext(), self.emb_ext(), p["w_tag"], p["w_emb"])}
+        if model == "cb_emb_ext":
+            return {"x_tag": self.x_tag_ext(), "emb": self.emb_ext()}
+        if model in ("two_tower", "two_tower_cold", "two_tower_cold_fx"):
             e = self.emb_ext()
             return {"emb": e[:self.n_items], "emb_cold": e[self.n_items:]}
         if model == "pop_recent_ext":
-            return {"daily": gc.read_parquet(self.ctx, self.ctx.art(NS, "inputs", "daily")), "n_ext": self.n_ext}
+            return {"daily": self.daily(), "n_ext": self.n_ext}
         return self.d3.hooks(model)
 
 
@@ -281,15 +311,35 @@ def load_cand(ctx: Ctx, key: str) -> dict:
 
 # ------------------------------------------------------------------ v4-fit
 def _params(ctx: Ctx, model: str) -> tuple[str, dict, int | None]:
-    """(module name, params, fixed epoch count) — selected configs of v3, no grid."""
+    """(module name, params, fixed epoch count) — selected configs of v3, no grid.
+    two_tower_cold: ID-dropout 0.5, early stopping on warm validation (v4.0; stopped at epoch 1).
+    two_tower_cold_fx: ID-dropout 0.5, the v3 epoch count (fixed), so the content path trains as long as v3's."""
     if model in NEW:
         return ("cb_ext" if model == "cb_ext" else "pop_recent"), dict(NEW[model]), None
-    base = "two_tower" if model == "two_tower_cold" else model
+    base = {"two_tower_cold": "two_tower", "two_tower_cold_fx": "two_tower", "cb_emb_ext": "cb_emb"}.get(model, model)
     sel = ctx.get_json(ctx.art("v3", "selection", f"{base}.json"))
     params = dict(sel["params"])
+    epochs = sel.get("extra", {}).get("epochs")
     if model == "two_tower_cold":
         return "two_tower", {**params, "id_dropout": 0.5}, None
-    return base, params, sel.get("extra", {}).get("epochs")
+    if model == "two_tower_cold_fx":
+        return "two_tower", {**params, "id_dropout": 0.5}, int(epochs or params.get("max_epochs", 10))
+    if model == "cb_emb_ext":
+        return "cb_emb", params, None
+    return base, params, epochs
+
+
+def _save_weights(ctx: Ctx, model: str, proto: str, state: dict, meta: dict) -> dict:
+    """torch state_dict -> v4/weights/<model>_<proto>.pt (lake, mirrored to Drive); returns size and SHA-256."""
+    import hashlib
+
+    torch = gc.torch
+    p = gc.lake_path(ctx, ctx.art(NS, "weights", f"{model}_{proto}.pt"))
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    torch.save({"state_dict": state, **meta}, tmp)
+    tmp.replace(p)
+    return {"path": str(p.name), "bytes": p.stat().st_size, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
 
 
 def run_v4_fit(ctx: Ctx, model: str) -> dict:
@@ -298,7 +348,7 @@ def run_v4_fit(ctx: Ctx, model: str) -> dict:
     d = _v4(ctx)
     mod_name, params, epochs = _params(ctx, model)
     mod = importlib.import_module(f"steam_rec.models.{mod_name}")
-    fit_fn = mod.fit_ext if model == "pop_recent_ext" else mod.fit
+    fit_fn = mod.fit_ext if model in ("pop_recent_ext", "cb_emb_ext") else mod.fit
     if DRY and epochs is not None:
         epochs = 1
     out: dict = {"params": params}
@@ -309,6 +359,7 @@ def run_v4_fit(ctx: Ctx, model: str) -> dict:
             epochs = out[proto].get("epochs", epochs)
             continue
         hooks = d.hooks(model)
+        hooks["save_state"] = model in SAVE_STATE
         if epochs is not None:
             hooks["epochs"] = int(epochs)
         elif mod_name in ("two_tower", "sasrec") and DRY:
@@ -322,6 +373,11 @@ def run_v4_fit(ctx: Ctx, model: str) -> dict:
         info = {"fit_s": round(time.time() - t0, 1)}
         if "epochs" in hooks.get("extra", {}):
             epochs = info["epochs"] = int(hooks["extra"]["epochs"])
+        state = hooks.get("extra", {}).pop("state_dict", None)
+        if state is not None:
+            info["weights"] = _save_weights(ctx, model, proto, state, {"model": model, "params": params,
+                                            "epochs": epochs, "n_items": d.n_items, "run_id": ctx.run_id})
+            del state
         for split in splits:
             with phase(f"v4.{model}.cand.{proto}.{split}"):
                 c = candidates(score, d.split[split], d.n_items, d.unavail[split])
@@ -330,6 +386,16 @@ def run_v4_fit(ctx: Ctx, model: str) -> dict:
             info[split] = {v: float(bs.per_user(top[r], t, K)[f"ndcg@{K}"].mean()) if len(r) else None
                            for v in ("warm", "full", "cold")
                            for r, t in [d.split[split].view(v)]}
+            if "c_items" in c:   # warm view of the indexed list alone (what v3 measured)
+                r, t = d.split[split].view("warm")
+                info[split]["warm_indexed"] = float(bs.per_user(c["w_items"][r, :K], t, K)[f"ndcg@{K}"].mean())
+        if model == "two_tower" and proto == "A" and ctx.store.exists(ctx.art("v3", "test", "two_tower.json")):
+            # gate: id_dropout = 0 (+ content-only cold vectors appended) must leave the v3 model unchanged
+            ref = ctx.get_json(ctx.art("v3", "test", "two_tower.json"))["A"][f"ndcg@{K}"]
+            got = info["test"].get("warm_indexed", info["test"]["warm"])
+            info["v3_gate"] = {"v3_A_warm": ref, "v4_A_warm": got, "ok": abs(got - ref) <= 0.002}
+            if not info["v3_gate"]["ok"]:
+                LOG.warning("v4 two_tower does not reproduce v3 test A: %s", info["v3_gate"])
         ctx.put_json(info_key, info)
         out[proto] = info
         LOG.info("v4 %s %s %s", model, proto, info)
@@ -342,7 +408,8 @@ def run_v4_fit(ctx: Ctx, model: str) -> dict:
 def own_top(c: dict, k: int = K) -> np.ndarray:
     """A model's own top-k over the extended space: indexed and cold lists merged by raw score."""
     if "c_items" not in c:
-        return c["w_items"][:, :k]
+        w = c["w_items"][:, :k]
+        return w if w.shape[1] == k else np.pad(w, ((0, 0), (0, k - w.shape[1])), constant_values=-1)
     return merge([(c["w_items"], c["w_scores"]), (c["c_items"], c["c_scores"])], k)
 
 
@@ -353,6 +420,8 @@ def merge(parts: list[tuple[np.ndarray, np.ndarray]], k: int = K) -> np.ndarray:
     o = np.argsort(-sc, axis=1, kind="stable")[:, :k]
     out = np.take_along_axis(items, o, axis=1)
     out[~np.isfinite(np.take_along_axis(sc, o, axis=1))] = -1
+    if out.shape[1] < k:   # fewer candidates than k: pad, so every system has the same width
+        out = np.pad(out, ((0, 0), (0, k - out.shape[1])), constant_values=-1)
     return out
 
 
@@ -362,34 +431,51 @@ def rank_score(items: np.ndarray, w: float, k0: float = 60.0) -> np.ndarray:
 
 
 def rrf(lists: list[tuple[np.ndarray, float]], k: int = K, k0: float = 60.0) -> np.ndarray:
-    """Weighted reciprocal-rank fusion of possibly overlapping lists."""
+    """Weighted reciprocal-rank fusion of possibly overlapping lists: score(i) = Σ_lists w / (k0 + rank).
+    Ties: lower item id first. Vectorised (one np.unique over row·span + item)."""
     n = lists[0][0].shape[0]
     out = np.full((n, k), -1, np.int32)
-    for i in range(n):
-        acc: dict[int, float] = {}
-        for items, w in lists:
-            if w == 0:
-                continue
-            for r, it in enumerate(items[i].tolist()):
-                if it >= 0:
-                    acc[it] = acc.get(it, 0.0) + w / (k0 + r + 1)
-        best = sorted(acc.items(), key=lambda x: (-x[1], x[0]))[:k]
-        out[i, :len(best)] = [b[0] for b in best]
+    rows, items, sc = [], [], []
+    for it, w in lists:
+        if w == 0:
+            continue
+        it = np.asarray(it)
+        ok = it >= 0
+        rk = np.broadcast_to(np.arange(it.shape[1]), it.shape)
+        rows.append(np.broadcast_to(np.arange(n)[:, None], it.shape)[ok])
+        items.append(it[ok].astype(np.int64))
+        sc.append((w / (k0 + rk + 1.0))[ok])
+    if not rows or not sum(len(r) for r in rows):
+        return out
+    rows, items, sc = np.concatenate(rows), np.concatenate(items), np.concatenate(sc)
+    span = int(items.max()) + 1
+    uk, inv = np.unique(rows.astype(np.int64) * span + items, return_inverse=True)
+    tot = np.bincount(inv.ravel(), weights=sc)
+    ur, ui = uk // span, uk % span
+    o = np.lexsort((ui, -tot, ur))
+    ur, ui = ur[o], ui[o]
+    pos = np.arange(len(ur)) - np.searchsorted(ur, ur, side="left")
+    keep = pos < k
+    out[ur[keep], pos[keep]] = ui[keep]
     return out
 
 
 def slots(base: np.ndarray, cold: np.ndarray, m: int, k: int = K) -> np.ndarray:
-    """Keep the last m positions for the top cold items (disjoint from the indexed base list)."""
+    """Keep the last m positions for the top items of a (disjoint) side list; users without them keep the base."""
     if m == 0:
         return base[:, :k]
-    head = base[:, :k - m]
-    tail = cold[:, :m]
-    out = np.concatenate([head, tail], axis=1)
-    # users without cold candidates: refill from the base list
-    miss = tail < 0
-    if miss.any():
-        fill = base[:, k - m:k]
-        out[:, k - m:] = np.where(miss, fill, tail)
+    return adaptive_slots(base, cold, np.full(len(base), m), k)
+
+
+def adaptive_slots(base: np.ndarray, cold: np.ndarray, m_u: np.ndarray, k: int = K) -> np.ndarray:
+    """H5: per-user number of slots m_u (last m_u positions <- side list, in its order; missing -> base)."""
+    out = np.array(base[:, :k], copy=True)
+    m_u = np.clip(np.asarray(m_u, np.int64), 0, min(k, cold.shape[1]))
+    j = np.arange(k)[None, :]
+    start = (k - m_u)[:, None]
+    cv = np.take_along_axis(cold, np.clip(j - start, 0, cold.shape[1] - 1), axis=1)
+    use = (j >= start) & (cv >= 0)
+    out[use] = cv[use]
     return out
 
 
@@ -398,57 +484,145 @@ def blend(base: np.ndarray, cold: np.ndarray, beta: float, k: int = K) -> np.nda
     return merge([(base[:, :k], rank_score(base[:, :k], 1.0)), (cold[:, :k], rank_score(cold[:, :k], beta))], k)
 
 
+def release_day(daily: pd.DataFrame, n_ext: int) -> np.ndarray:
+    """Day of the first positive review per extended item (release proxy); items without one: int32 max."""
+    out = np.full(n_ext, np.iinfo(np.int32).max, np.int64)
+    np.minimum.at(out, daily["item_idx"].to_numpy(np.int64), daily["day"].to_numpy(np.int64))
+    return out
+
+
+def new_hot_global(daily: pd.DataFrame, cutoff: int, window: int, rel: np.ndarray, top: int = 300) -> np.ndarray:
+    """H6 source: items released within `window` days before the cut-off (index membership ignored), ranked by
+    positives of the last NEW_HOT_DAYS days before the cut-off; only items with >= 1 recent positive."""
+    from steam_rec.models.pop_recent import scores_ext
+
+    s = scores_ext(daily, cutoff, NEW_HOT_DAYS, len(rel))
+    ok = np.flatnonzero((rel >= cutoff - window) & (rel < cutoff) & (s >= 1.0))
+    return ok[np.argsort(-s[ok], kind="stable")][:top]
+
+
+def personal_list(glob: np.ndarray, masks: list[np.ndarray], base: np.ndarray, m: int = LC) -> np.ndarray:
+    """Per user: the first m items of a global list that are neither in the user's history nor in the base top-K."""
+    out = np.full((len(masks), m), -1, np.int32)
+    g = glob.tolist()
+    for i, mk in enumerate(masks):
+        excl = set(mk.tolist())
+        excl.update(base[i].tolist())
+        j = 0
+        for it in g:
+            if it not in excl:
+                out[i, j] = it
+                j += 1
+                if j == m:
+                    break
+    return out
+
+
+def recent_share(masks: list[np.ndarray], rel: np.ndarray, cutoff: int, window: int = REL_WINDOW) -> np.ndarray:
+    """H5: share of a user's history (everything reviewed before the cut-off) released within `window` days."""
+    recent = (rel >= cutoff - window) & (rel < cutoff)
+    return np.array([recent[mk].mean() if len(mk) else 0.0 for mk in masks], np.float64)
+
+
 def _view_ndcg(top: np.ndarray, sp: Split, view: str) -> float:
     rows, tg = sp.view(view)
     return float(bs.per_user(top[rows], tg, K)[f"ndcg@{K}"].mean()) if len(rows) else 0.0
 
 
-def tune_hybrids(c: dict, sp: Split) -> dict:
-    """Validation (protocol A). c: model -> candidates. Returns the chosen config per family and the selection."""
-    ref = own_top(c[REF])
-    ref_warm = _view_ndcg(ref, sp, "warm")
-    trials = []
-    h1 = {"w_ease": 0.0, "warm": ref_warm}
-    if "ease" in c:
-        for w in (0.25, 0.5, 1.0):
-            top = rrf([(c[REF]["w_items"], 1.0), (c["ease"]["w_items"], w)])
-            sc = _view_ndcg(top, sp, "warm")
-            trials.append({"family": "H1_rrf", "w_ease": w, "warm": sc})
-            if sc > h1["warm"]:
-                h1 = {"w_ease": w, "warm": sc}
-    base = base_list(c, h1["w_ease"])
-    for src in [s for s in COLD_SOURCES if s in c and "c_items" in c[s]]:
-        for fam, grid in (("H2_slots", (1, 2, 3, 4, 6)), ("H3_blend", (0.1, 0.2, 0.35, 0.5, 0.75, 1.0))):
-            for g in grid:
-                top = slots(base, c[src]["c_items"], g) if fam == "H2_slots" else blend(base, c[src]["c_items"], g)
-                trials.append({"family": fam, "src": src, "param": g, "warm": _view_ndcg(top, sp, "warm"),
-                               "full": _view_ndcg(top, sp, "full"), "cold": _view_ndcg(top, sp, "cold")})
-    base_full = _view_ndcg(base, sp, "full")
-    ok = [t for t in trials if "full" in t and t["warm"] >= 0.98 * ref_warm]
-    chosen = max(ok, key=lambda t: t["full"]) if ok else None
-    if chosen is None or chosen["full"] <= base_full:
-        chosen = {"family": "H1_rrf" if h1["w_ease"] else REF, "full": base_full, "warm": h1["warm"]}
-    best_per = {}
-    for t in trials:
-        if "full" not in t:
-            continue
-        key = f"{t['family']}:{t['src']}"
-        if t["warm"] >= 0.98 * ref_warm and (key not in best_per or t["full"] > best_per[key]["full"]):
-            best_per[key] = t
-    return {"ref_warm": ref_warm, "h1": h1, "trials": trials, "best_per_family": best_per, "selected": chosen,
-            "base_full": base_full, "rule": "max val full ndcg@20 s.t. val warm ndcg@20 >= 0.98 x SASRec"}
+def base_list(c: dict, h) -> np.ndarray:
+    """H1: weighted RRF of SASRec (1.0), EASE (w_ease) and Two-Tower (w_tt) indexed lists; plain SASRec if all 0."""
+    if not isinstance(h, dict):
+        h = {"w_ease": float(h)}
+    lists = [(c[REF]["w_items"], 1.0)]
+    for m, key in (("ease", "w_ease"), ("two_tower", "w_tt")):
+        w = float(h.get(key) or 0.0)
+        if w and m in c:
+            lists.append((c[m]["w_items"], w))
+    return c[REF]["w_items"][:, :K] if len(lists) == 1 else rrf(lists)
 
 
-def base_list(c: dict, h1w: float) -> np.ndarray:
-    return c[REF]["w_items"][:, :K] if h1w == 0 else rrf([(c[REF]["w_items"], 1.0), (c["ease"]["w_items"], h1w)])
+def model_sources(c: dict) -> dict[str, np.ndarray]:
+    return {s: c[s]["c_items"] for s in COLD_SOURCES if s in c and "c_items" in c[s]}
 
 
-def apply_hybrid(cfg: dict, c: dict, base: np.ndarray) -> np.ndarray:
+def label(t: dict) -> str:
+    fam = t["family"]
+    if fam == "H1_rrf":
+        return f"H1_rrf(sasrec+{t['w_ease']}·ease+{t['w_tt']}·tt)"
+    if fam in (REF, "sasrec"):
+        return fam
+    if fam == "H4_single":
+        return f"H4_single:{t['src']}"
+    return f"{fam}:{t['src']}({t['param']})"
+
+
+def apply_hybrid(cfg: dict, c: dict, base: np.ndarray, sources: dict | None = None,
+                 r_u: np.ndarray | None = None) -> np.ndarray:
     fam = cfg["family"]
-    if fam in (REF, "H1_rrf"):
-        return base[:, :K]
-    cold = c[cfg["src"]]["c_items"]
-    return slots(base, cold, int(cfg["param"])) if fam == "H2_slots" else blend(base, cold, float(cfg["param"]))
+    if fam == REF or fam == "sasrec":
+        return own_top(c[REF])
+    if fam == "H1_rrf":
+        return base_list(c, cfg)
+    if fam == "H4_single":
+        return own_top(c[cfg["src"]])
+    side = (sources or model_sources(c))[cfg["src"]]
+    if fam == "H2_slots":
+        return slots(base, side, int(cfg["param"]))
+    if fam == "H3_blend":
+        return blend(base, side, float(cfg["param"]))
+    if fam == "H5_adaptive":
+        return adaptive_slots(base, side, np.rint(float(cfg["param"]) * r_u).astype(int))
+    raise ValueError(fam)
+
+
+def tune_hybrids(c: dict, sp: Split, extra_sources=None, r_u: np.ndarray | None = None) -> dict:
+    """Validation (protocol A). c: model -> candidates; extra_sources(base) -> {name: side list} (H6 new_hot);
+    r_u: per-user recent-release share (H5). Rule: max val full ndcg@K s.t. val warm >= WARM_FLOOR x SASRec.
+    H1 weights are chosen by the same rule and become the base list of H2 / H3 / H5."""
+    def score(top):
+        return {v: _view_ndcg(top, sp, v) for v in ("warm", "full", "cold")}
+
+    ref = {"family": REF, **score(own_top(c[REF]))}
+    floor = WARM_FLOOR * ref["warm"]
+    trials = [ref]
+    h1_trials = []
+    for we in (H1_EASE if "ease" in c else (0.0,)):
+        for wt in (H1_TT if "two_tower" in c else (0.0,)):
+            if we == 0 and wt == 0:
+                continue
+            t = {"family": "H1_rrf", "src": "", "param": f"{we}/{wt}", "w_ease": we, "w_tt": wt}
+            t |= score(base_list(c, t))
+            h1_trials.append(t)
+    trials += h1_trials
+    ok1 = [t for t in h1_trials if t["warm"] >= floor and t["full"] > ref["full"]]
+    h1 = max(ok1, key=lambda t: t["full"]) if ok1 else {"w_ease": 0.0, "w_tt": 0.0}
+    h1 = {"w_ease": h1["w_ease"], "w_tt": h1["w_tt"]}
+    base = base_list(c, h1)
+    sources = model_sources(c) | (extra_sources(base) if extra_sources else {})
+    for src, side in sources.items():
+        for m in H2_M:
+            trials.append({"family": "H2_slots", "src": src, "param": m, **score(slots(base, side, m))})
+        for b in H3_BETA:
+            trials.append({"family": "H3_blend", "src": src, "param": b, **score(blend(base, side, b))})
+        if r_u is not None:
+            for mm in H5_MMAX:
+                top = adaptive_slots(base, side, np.rint(mm * r_u).astype(int))
+                trials.append({"family": "H5_adaptive", "src": src, "param": mm, **score(top)})
+    for m in ("two_tower_cold", "two_tower_cold_fx"):
+        if m in c:
+            trials.append({"family": "H4_single", "src": m, "param": "", **score(own_top(c[m]))})
+    ok = [t for t in trials if t["warm"] >= floor]
+    chosen = max(ok, key=lambda t: t["full"]) if ok else ref
+    best_per: dict = {}
+    for t in ok:
+        if t["family"] == REF:
+            continue
+        key = f"{t['family']}:{t.get('src', '')}"
+        if key not in best_per or t["full"] > best_per[key]["full"]:
+            best_per[key] = t
+    return {"ref_warm": ref["warm"], "ref": ref, "h1": h1, "trials": trials, "best_per_family": best_per,
+            "selected": chosen, "sources": sorted(sources),
+            "rule": f"max val full ndcg@{K} s.t. val warm ndcg@{K} >= {WARM_FLOOR} x SASRec"}
 
 
 # ------------------------------------------------------------------ v4-rescore (v3 top-K, no training)
@@ -492,66 +666,141 @@ def run_v4_rescore(ctx: Ctx) -> dict:
     return out["gate"]
 
 
+# ------------------------------------------------------------------ v4-weights (SASRec refit B, weights kept)
+def run_v4_weights(ctx: Ctx, model: str = "sasrec") -> dict:
+    """Protocol-B refit with the epoch count of the v4 fit, state_dict saved to v4/weights/<model>_B.pt (serving).
+    Test B is re-scored and compared with the v4 fit: GPU training is not bit-deterministic, so a difference
+    > 0.002 ndcg is reported, not raised."""
+    import importlib
+
+    d = _v4(ctx)
+    mod_name, params, epochs = _params(ctx, model)
+    prev = ctx.get_json(ctx.art(NS, "fit", f"{model}_B.json"))
+    epochs = 1 if DRY else int(prev.get("epochs") or epochs)
+    hooks = d.hooks(model) | {"save_state": True, "epochs": epochs}
+    with phase(f"v4.{model}.weights.B"):
+        score = importlib.import_module(f"steam_rec.models.{mod_name}").fit(d.d3.fit["trainval"], params, hooks)
+    state = hooks["extra"].pop("state_dict")
+    info = {"epochs": epochs, "weights": _save_weights(ctx, model, "B", state, {
+        "model": model, "params": params, "epochs": epochs, "n_items": d.n_items, "run_id": ctx.run_id})}
+    del state
+    c = candidates(score, d.split["test"], d.n_items, d.unavail["test"])
+    top = own_top(c)
+    info["test"] = {v: float(bs.per_user(top[r], t, K)[f"ndcg@{K}"].mean()) for v in ("warm", "full")
+                    for r, t in [d.split["test"].view(v)]}
+    info["fit_test"] = {v: prev["test"][v] for v in ("warm", "full")}
+    info["max_abs_diff"] = max(abs(info["test"][v] - info["fit_test"][v]) for v in ("warm", "full"))
+    info["reproduces_fit"] = info["max_abs_diff"] <= 0.002
+    ctx.put_json(ctx.art(NS, "weights", f"{model}_B.json"), info)
+    LOG.info("v4 weights %s: %s", model, info)
+    del score
+    v3._free(ctx)
+    return info
+
+
 # ------------------------------------------------------------------ v4-report
 VIEWS = ["warm", "full", "cold", "cold_new", "cold_tail"]
+KS = (10, 20)
+V40 = {"family": "H1_rrf", "w_ease": 0.25, "w_tt": 0.0}      # selection of the v4.0 report (val warm rule)
 
 
-def _systems(ctx: Ctx, proto: str, split: str, tuned: dict | None) -> dict[str, np.ndarray]:
-    c = {m: load_cand(ctx, _cand_key(ctx, m, proto, split)) for m in V4_MODELS
-         if ctx.store.exists(_cand_key(ctx, m, proto, split))}
+def _cands(ctx: Ctx, proto: str, split: str) -> dict:
+    return {m: load_cand(ctx, _cand_key(ctx, m, proto, split)) for m in V4_MODELS
+            if ctx.store.exists(_cand_key(ctx, m, proto, split))}
+
+
+def _new_hot_sources(d: V4Data, sp: Split, cutoff: int):
+    """H6 side lists (one per window D), personalised against the history and the given base list."""
+    glob = {D: new_hot_global(d.daily(), cutoff, D, d.rel()) for D in NEW_HOT_D}
+    return lambda base: {f"new_hot{D}": personal_list(g, sp.masks, base) for D, g in glob.items()}
+
+
+def _systems(ctx: Ctx, d: V4Data, proto: str, split: str, tuned: dict, r_u: np.ndarray) -> dict[str, np.ndarray]:
+    c = _cands(ctx, proto, split)
     systems = {m: own_top(x) for m, x in c.items()}
-    if tuned is None or REF not in c:
+    if REF not in c:
         return systems
-    h1w = tuned["h1"]["w_ease"] if "ease" in c else 0.0
-    base = base_list(c, h1w)
-    if h1w:
-        systems[f"H1_rrf(sasrec+{h1w}·ease)"] = base
-    for key, t in tuned["best_per_family"].items():
-        if t["src"] in c:
-            systems[f"{key}({t['param']})"] = apply_hybrid(t, c, base)
+    cutoff = d.cut["val"] if proto == "A" else d.cut["test"]   # what the protocol's models may know
+    base = base_list(c, tuned["h1"])
+    sources = model_sources(c) | _new_hot_sources(d, d.split[split], cutoff)(base)
+    for t in tuned["best_per_family"].values():
+        if t["family"] == "H4_single" and t["src"] not in c:
+            continue
+        if t["family"] in ("H2_slots", "H3_blend", "H5_adaptive") and t["src"] not in sources:
+            continue
+        systems[label(t)] = apply_hybrid(t, c, base, sources, r_u)
+    if "ease" in c:
+        systems["★ v4.0 = H1(sasrec+0.25·ease)"] = base_list(c, V40)
     sel = tuned["selected"]
-    if sel["family"] in ("H2_slots", "H3_blend") and sel["src"] not in c:
+    if sel["family"] in ("H2_slots", "H3_blend", "H5_adaptive") and sel["src"] not in sources:
         return systems
-    systems["★ production"] = apply_hybrid(sel, c, base)
+    if sel["family"] == "H4_single" and sel["src"] not in c:
+        return systems
+    systems[f"★ v4.1 = {label(sel)}"] = apply_hybrid(sel, c, base, sources, r_u)
     return systems
+
+
+def _diag(d: V4Data) -> dict:
+    """How much of each split's targets are new releases (first positive within 90 days before the cut-off)."""
+    rel = d.rel()
+    out = {}
+    for s, sp in d.split.items():
+        cut = d.cut[s]
+        recent = (rel >= cut - 90) & (rel < cut)
+        rows, tg = sp.view("full")
+        n_t = sum(len(t) for t in tg)
+        hit = [recent[t].sum() for t in tg]
+        out[s] = {"users": len(rows), "targets": int(n_t), "new_release_targets": int(sum(hit)),
+                  "new_release_target_share": round(float(sum(hit) / max(1, n_t)), 4),
+                  "users_with_new_release_target": int(sum(h > 0 for h in hit)),
+                  "new_release_in_index": int(recent[:d.n_items].sum()),
+                  "new_release_cold": int(recent[d.n_items:].sum())}
+    return out
 
 
 def run_v4_report(ctx: Ctx) -> dict:
     d = _v4(ctx)
-    cv = {m: load_cand(ctx, _cand_key(ctx, m, "A", "val")) for m in V4_MODELS
-          if ctx.store.exists(_cand_key(ctx, m, "A", "val"))}
+    cv = _cands(ctx, "A", "val")
     if REF not in cv:
         raise RuntimeError("v4-report needs the sasrec candidates")
+    rel = d.rel()
+    r_u = {s: recent_share(sp.masks, rel, d.cut[s]) for s, sp in d.split.items()}
     with phase("v4.tune_hybrids"):
-        tuned = tune_hybrids(cv, d.split["val"])
+        tuned = tune_hybrids(cv, d.split["val"], _new_hot_sources(d, d.split["val"], d.cut["val"]), r_u["val"])
     ctx.put_json(ctx.art(NS, "hybrid_val.json"), tuned)
     sp = d.split["test"]
     views = {v: sp.view(v, d.new) for v in VIEWS}
     w = {v: bs.weights(len(r), seed=i) for i, (v, (r, _)) in enumerate(views.items())}
-    res: dict = {"meta": d.meta, "hybrid_val": {k: tuned[k] for k in ("h1", "selected", "rule", "ref_warm")}}
+    res: dict = {"meta": d.meta, "diag": _diag(d),
+                 "hybrid_val": {k: tuned[k] for k in ("h1", "selected", "rule", "ref_warm", "ref", "sources")}}
+    mets = [f"{m}@{k}" for k in KS for m in ("ndcg", "recall")]
     for proto in ("A", "B"):
-        systems = _systems(ctx, proto, "test", tuned)
-        per = {}
-        for name, top in systems.items():
-            per[name] = {v: bs.per_user(top[r], t, K) for v, (r, t) in views.items()}
-        res[proto] = {}
-        for name, top in systems.items():
-            row = {}
-            for v in VIEWS:
-                for met in (f"ndcg@{K}", f"recall@{K}"):
-                    row[f"{v}_{met}"] = bs.ci(per[name][v][met], w[v])
-                    if name != REF and REF in per:
-                        row[f"{v}_{met}_vs_{REF}"] = bs.paired(per[name][v][met], per[REF][v][met], w[v])
-            rows, _ = views["full"]
-            t = top[rows]
-            row["cold_exposure"] = round(float((t >= d.n_items).sum() / max(1, (t >= 0).sum())), 4)
-            row["catalog_coverage"] = round(len(np.unique(t[t >= 0])) / d.n_ext, 4)
-            res[proto][name] = row
+        with phase(f"v4.report.{proto}"):
+            systems = _systems(ctx, d, proto, "test", tuned, r_u["test"])
+            per = {name: {v: bs.per_user_multi(top[r], t, KS) for v, (r, t) in views.items()}
+                   for name, top in systems.items()}
+            res[proto] = {}
+            for name, top in systems.items():
+                row = {}
+                for v in VIEWS:
+                    for met in mets:
+                        row[f"{v}_{met}"] = bs.ci(per[name][v][met], w[v])
+                        if name != REF and REF in per and v in ("warm", "full", "cold"):
+                            row[f"{v}_{met}_vs_{REF}"] = bs.paired(per[name][v][met], per[REF][v][met], w[v])
+                rows, _ = views["full"]
+                t = top[rows]
+                row["cold_exposure"] = round(float((t >= d.n_items).sum() / max(1, (t >= 0).sum())), 4)
+                row["catalog_coverage"] = round(len(np.unique(t[t >= 0])) / d.n_ext, 4)
+                res[proto][name] = row
     ctx.put_json(ctx.art(NS, "report", "metrics.json"), res)
     md = render(ctx, res, tuned)
     ctx.store.put_text(ctx.art(NS, "report", "benchmark_v4.md"), md)
     print(md)
     return {"selected": tuned["selected"], "systems": list(res["A"])}
+
+
+def _d(r: dict | None) -> str:
+    return f"{r['diff']:+.4f} [{r['lo']:+.4f}, {r['hi']:+.4f}]" if r else "—"
 
 
 def render(ctx: Ctx, res: dict, tuned: dict) -> str:
@@ -562,23 +811,43 @@ def render(ctx: Ctx, res: dict, tuned: dict) -> str:
            f"Test users: warm {m['test_warm_users']:,} (= v3 eval users), full {m['test_full_users']:,}, "
            f"cold {m['test_cold_users']:,}. Test targets warm {m['test_warm_targets']:,}, cold "
            f"{m['test_cold_targets']:,}; dropped (released after the cut-off) {m['test_dropped_unavailable']:,}."),
-           "", "Values: mean [95% bootstrap CI], 1000 Poisson replicates over users. Δ = paired difference vs SASRec.",
-           ""]
+           "", ("Values: mean [95% bootstrap CI], 1000 Poisson replicates over users. Δ = paired difference vs SASRec "
+                "(same replicates). Coverage = distinct items in the top-20 of the full view / extended catalog."),
+           "", ("v4.1 additions (designed after the v4.0 test results, selected on validation only): Two-Tower in "
+                "H1, H1 chosen by val full, H3 β > 1, H4 single models, H5 adaptive slots, H6 `new_hot` (new "
+                "releases by first-review date, index membership ignored), `cb_emb_ext`, `two_tower`, "
+                "`two_tower_cold_fx`."), ""]
     for proto, title in (("A", "Protocol A — fit on train"), ("B", "Protocol B — refit on train+val")):
         out += [f"## {title}", "",
                 (f"| System | warm {nd} | full {nd} | cold {nd} | cold-new {nd} | cold-tail {nd} | full recall@{K} "
-                f"| Δ full {nd} vs SASRec | cold exposure |"), "|---|---|---|---|---|---|---|---|---|"]
+                 f"| full ndcg@10 | Δ warm {nd} | Δ full {nd} | cold exp. | coverage |"),
+                "|---|---|---|---|---|---|---|---|---|---|---|---|"]
         for name, r in res[proto].items():
-            dlt = r.get(f"full_{nd}_vs_{REF}")
-            ds = f"{dlt['diff']:+.4f} [{dlt['lo']:+.4f}, {dlt['hi']:+.4f}]" if dlt else "—"
             out.append(f"| {name} | " + " | ".join(bs.fmt(r[f"{v}_{nd}"]) for v in VIEWS)
-                       + f" | {bs.fmt(r[f'full_recall@{K}'])} | {ds} | {r['cold_exposure']:.3f} |")
+                       + f" | {bs.fmt(r[f'full_recall@{K}'])} | {bs.fmt(r['full_ndcg@10'])}"
+                       + f" | {_d(r.get(f'warm_{nd}_vs_{REF}'))} | {_d(r.get(f'full_{nd}_vs_{REF}'))}"
+                       + f" | {r['cold_exposure']:.3f} | {r['catalog_coverage']:.3f} |")
         out.append("")
-    out += ["## Hybrid selection on validation (protocol A)", "", (f"Rule: {tuned['rule']}. SASRec val warm "
-            f"{nd} = {tuned['ref_warm']:.4f}; H1 weight of EASE = {tuned['h1']['w_ease']}."), "",
-            f"Selected: `{tuned['selected']}`", "", "| family | source | param | val warm | val full | val cold |",
-            "|---|---|---|---|---|---|"]
-    for t in tuned["trials"]:
-        out.append(f"| {t['family']} | {t.get('src', '')} | {t.get('param', t.get('w_ease'))} | {t['warm']:.4f} | "
-                   f"{t.get('full', float('nan')):.4f} | {t.get('cold', float('nan')):.4f} |")
+    dg = res.get("diag", {})
+    if dg:
+        out += ["## New releases in the targets (first positive review ≤ 90 days before the cut-off)", "",
+                ("| split | users | targets | new-release targets | share | users with one | new releases in index "
+                 "| new releases cold |"), "|---|---|---|---|---|---|---|---|"]
+        for s, x in dg.items():
+            out.append(f"| {s} | {x['users']:,} | {x['targets']:,} | {x['new_release_targets']:,} | "
+                       f"{x['new_release_target_share']:.3f} | {x['users_with_new_release_target']:,} | "
+                       f"{x['new_release_in_index']:,} | {x['new_release_cold']:,} |")
+        out.append("")
+    sel = tuned["selected"]
+    out += ["## Hybrid selection on validation (protocol A)", "",
+            (f"Rule: {tuned['rule']}. SASRec val warm {nd} = {tuned['ref_warm']:.4f} (full "
+             f"{tuned['ref']['full']:.4f}). H1 base: EASE {tuned['h1']['w_ease']}, Two-Tower {tuned['h1']['w_tt']}."),
+            "", (f"**v4.1 selected: `{label(sel)}`** — val warm {sel['warm']:.4f}, full {sel['full']:.4f}, "
+                 f"cold {sel['cold']:.4f}. v4.0 selection was H1(sasrec+0.25·ease) by the val warm rule."), "",
+            "Best configuration per family and source (passing the warm floor):", "",
+            "| family | source | param | val warm | val full | val cold |", "|---|---|---|---|---|---|"]
+    for t in sorted(tuned["best_per_family"].values(), key=lambda t: -t["full"]):
+        out.append(f"| {t['family']} | {t.get('src', '')} | {t.get('param', '')} | {t['warm']:.4f} | "
+                   f"{t['full']:.4f} | {t['cold']:.4f} |")
+    out += ["", f"All {len(tuned['trials'])} validation trials: `hybrid_val.json`."]
     return "\n".join(out) + "\n"

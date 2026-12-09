@@ -119,12 +119,140 @@ def test_tune_hybrids_runs_and_respects_rule():
             c |= {"c_items": np.stack([rng.permutation(N_COLD) + N_ITEMS for _ in range(n)]).astype(np.int32),
                   "c_scores": np.sort(rng.random((n, N_COLD)).astype(np.float32))[:, ::-1]}
         return c
-    c = {"sasrec": cand(False), "ease": cand(False), "cb_ext": cand(True)}
-    t = v4.tune_hybrids(c, sp)
-    assert t["selected"]["family"] in ("sasrec", "H1_rrf", "H2_slots", "H3_blend")
+    c = {"sasrec": cand(False), "ease": cand(False), "two_tower": cand(True), "cb_ext": cand(True),
+         "two_tower_cold": cand(True)}
+    side = np.stack([rng.permutation(N_COLD) + N_ITEMS for _ in range(n)]).astype(np.int32)
+    r_u = np.array([0.0, 0.5, 1.0])
+    t = v4.tune_hybrids(c, sp, lambda base: {"new_hot30": side}, r_u)
+    fams = {x["family"] for x in t["trials"]}
+    assert fams == {"sasrec", "H1_rrf", "H2_slots", "H3_blend", "H5_adaptive", "H4_single"}
+    assert {x["src"] for x in t["trials"] if x["family"] == "H2_slots"} == {"cb_ext", "two_tower", "two_tower_cold",
+                                                                             "new_hot30"}
     assert all(x["warm"] >= 0.98 * t["ref_warm"] for x in t["best_per_family"].values())
-    top = v4.apply_hybrid(t["selected"], c, v4.base_list(c, t["h1"]["w_ease"]))
-    assert top.shape == (n, v4.K)
+    ok = [x for x in t["trials"] if x["warm"] >= 0.98 * t["ref_warm"]]
+    assert t["selected"]["full"] == max(x["full"] for x in ok)           # the rule, over every family
+    h1 = [x for x in t["trials"] if x["family"] == "H1_rrf"]
+    if t["h1"]["w_ease"] or t["h1"]["w_tt"]:                              # H1 base chosen by val full
+        best = max((x for x in h1 if x["warm"] >= 0.98 * t["ref_warm"]), key=lambda x: x["full"])
+        assert (best["w_ease"], best["w_tt"]) == (t["h1"]["w_ease"], t["h1"]["w_tt"])
+    base = v4.base_list(c, t["h1"])
+    srcs = v4.model_sources(c) | {"new_hot30": side}
+    for cfg in [t["selected"], *t["best_per_family"].values()]:
+        assert v4.apply_hybrid(cfg, c, base, srcs, r_u).shape == (n, v4.K)
+
+
+def _rrf_loop(lists, k=v4.K, k0=60.0):
+    """v4.0 reference implementation (python loop)."""
+    n = lists[0][0].shape[0]
+    out = np.full((n, k), -1, np.int32)
+    for i in range(n):
+        acc: dict[int, float] = {}
+        for items, w in lists:
+            if w == 0:
+                continue
+            for r, it in enumerate(items[i].tolist()):
+                if it >= 0:
+                    acc[it] = acc.get(it, 0.0) + w / (k0 + r + 1)
+        best = sorted(acc.items(), key=lambda x: (-x[1], x[0]))[:k]
+        out[i, :len(best)] = [b[0] for b in best]
+    return out
+
+
+def test_rrf_vectorised_matches_loop():
+    rng = np.random.default_rng(11)
+    a = np.stack([rng.permutation(60)[:50] for _ in range(300)]).astype(np.int32)
+    b = np.stack([rng.permutation(60)[:50] for _ in range(300)]).astype(np.int32)
+    c = np.stack([rng.permutation(80)[:50] for _ in range(300)]).astype(np.int32)
+    a[5, 30:] = -1
+    b[7] = -1
+    for lists in ([(a, 1.0), (b, 0.25)], [(a, 1.0), (b, 0.5), (c, 0.25)], [(a, 1.0), (b, 0.0)], [(a, 1.0), (a, 1.0)]):
+        assert (v4.rrf(lists) == _rrf_loop(lists)).all()
+    assert (v4.rrf([(a, 1.0)]) == a[:, :v4.K]).all()
+
+
+def test_adaptive_slots():
+    base = np.array([[0, 1, 2, 3], [4, 5, 0, 1], [1, 2, 3, 4]])
+    cold = np.array([[7, 8], [-1, -1], [9, -1]])
+    assert (v4.adaptive_slots(base, cold, np.zeros(3), k=4) == base).all()
+    assert v4.adaptive_slots(base, cold, np.array([1, 2, 2]), k=4).tolist() == [[0, 1, 2, 7], [4, 5, 0, 1],
+                                                                                  [1, 2, 9, 4]]
+    for m in (1, 2):
+        assert (v4.adaptive_slots(base, cold, np.full(3, m), k=4) == v4.slots(base, cold, m, k=4)).all()
+
+
+def test_new_hot_release_window_mask_and_dedup():
+    # items 0..5; release proxy = first positive day
+    daily = pd.DataFrame({"item_idx": [0, 1, 2, 3, 4, 5, 2, 3, 4, 5, 5],
+                          "day": [10, 80, 85, 92, 95, 99, 98, 97, 96, 99, 120], "n": [50, 5, 1, 9, 4, 2, 3, 1, 1, 1, 99]})
+    rel = v4.release_day(daily, 6)
+    assert rel.tolist() == [10, 80, 85, 92, 95, 99]
+    g = v4.new_hot_global(daily, cutoff=100, window=15, rel=rel)
+    assert g.tolist() == [3, 4, 2, 5]                    # released in [85, 100); 0, 1 too old; day 120 unseen
+    assert v4.new_hot_global(daily, cutoff=100, window=5, rel=rel).tolist() == [4, 5]
+    masks = [np.array([3]), np.array([], np.int64)]
+    base = np.array([[0, 4], [1, 0]])
+    out = v4.personal_list(g, masks, base, m=3)
+    assert out.tolist() == [[2, 5, -1], [3, 4, 2]]       # user 0: 3 in history, 4 already in the base list
+    sh = v4.recent_share([np.array([0, 3]), np.array([], np.int64)], rel, cutoff=100, window=10)
+    assert sh.tolist() == [0.5, 0.0]
+
+
+def test_per_user_multi_k10_matches_metrics_np():
+    rng = np.random.default_rng(4)
+    items = np.stack([rng.permutation(40)[:20] for _ in range(60)]).astype(np.int32)
+    targets = [rng.choice(40, rng.integers(0, 12), replace=False) for _ in range(60)]
+    pu = bs.per_user_multi(items, targets, (10, 20))
+    keep = [i for i, t in enumerate(targets) if len(t)]
+    ref = metrics_np(items[keep], [targets[i] for i in keep], [10, 20], 40)
+    for k in (10, 20):
+        for m in ("recall", "ndcg"):
+            assert pu[f"{m}@{k}"][keep].mean() == pytest.approx(ref[f"{m}@{k}"], abs=1e-6)
+    assert (pu["ndcg@10"][[i for i in range(60) if i not in keep]] == 0).all()
+
+
+def test_cb_emb_fit_ext_scores_cold_and_keeps_core():
+    from scipy import sparse
+
+    from steam_rec.models import cb_emb
+
+    rng = np.random.default_rng(2)
+    n_items, n_ext = 6, 9
+    x_tag = sparse.csr_matrix(rng.random((n_ext, 4)).astype(np.float32))
+    emb = rng.random((n_ext, 3)).astype(np.float32)
+    inter = pd.DataFrame({"user_idx": [0, 0, 1], "item_idx": [0, 3, 5], "confidence": [1.0, 2.0, 1.0],
+                          "day": [1, 1, 1], "review_id": [1, 2, 3]})
+    fd = FitData(inter, 2, n_items, 10)
+    params = {"w_tag": 1.0, "w_emb": 0.5, "neighbors": 3}
+    s_ext = cb_emb.fit_ext(fd, params, {"x_tag": x_tag, "emb": emb})(np.array([0, 1]))
+    assert s_ext.shape == (2, n_ext) and np.isfinite(s_ext[:, n_items:]).any()
+    # without cold items the extended fit is the v3 fit
+    core = {"x_tag": x_tag[:n_items], "emb": emb[:n_items]}
+    a = cb_emb.fit(fd, params, dict(core))(np.array([0, 1]))
+    b = cb_emb.fit_ext(fd, params, dict(core))(np.array([0, 1]))
+    np.testing.assert_allclose(a, b)
+
+
+def test_overnight_v4_keeps_v3_run_id(tmp_path):
+    """VER=v4 reuses the v3 run id (lake restored from Drive) and never generates a new one."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[2]
+    (tmp_path / "scripts/colab").mkdir(parents=True)
+    shutil.copy(repo / "scripts/colab/overnight.sh", tmp_path / "scripts/colab/overnight.sh")
+    (tmp_path / ".colab.conf").write_text("COLAB_PROFILE=x\nCOLAB_SESS=s\nCOLAB_GPU=A100\nCU_CAP=1\n")
+    (tmp_path / ".local/v3").mkdir(parents=True)
+    (tmp_path / ".local/v3/run_id").write_text("RID-V3\n")
+    (tmp_path / ".local/v3/smoke_run_id").write_text("SRID-V3\n")
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tmp_path), "VER": "v4", "PHASES": " "}
+    for _ in range(2):
+        r = subprocess.run(["bash", "scripts/colab/overnight.sh"], check=False, cwd=tmp_path, env=env, capture_output=True,
+                           text=True, timeout=60)
+        assert r.returncode == 0, r.stderr
+        assert (tmp_path / ".local/v4/run_id").read_text().strip() == "RID-V3"
+    assert (tmp_path / ".local/v3/run_id").read_text().strip() == "RID-V3"
 
 
 # ------------------------------------------------------------------ end-to-end on a tiny synthetic lake (numpy only)
@@ -168,15 +296,17 @@ def _e2e(tmp_path, monkeypatch):
     d.new = np.array([True, False, True, False])
     d.unavail = {"val": np.array([3]), "test": np.array([], np.int64)}
     d.split, d._emb = split, rng.random((ni + nc, 3)).astype(np.float32)
+    d.cut = {"val": 90, "test": 120}
     monkeypatch.setitem(v4._DATA, "t", d)
     daily = pd.DataFrame({"item_idx": rng.integers(0, ni + nc, 200), "day": rng.integers(0, 120, 200), "n": 1})
     p = gc.lake_path(ctx, ctx.art(v4.NS, "inputs", "daily"))
     p.mkdir(parents=True)
     daily.to_parquet(p / "part-0.parquet")
-    for m, params in (("ease", {"lam": 10.0}), ("pop_recent", {"days": 30})):
+    for m, params in (("ease", {"lam": 10.0}), ("pop_recent", {"days": 30}),
+                      ("cb_emb", {"w_tag": 1.0, "w_emb": 0.5, "neighbors": 3})):
         ctx.put_json(ctx.art("v3", "selection", f"{m}.json"), {"params": params, "key": "k", "extra": {}})
     monkeypatch.setattr(v4, "REF", "ease")
-    monkeypatch.setattr(v4, "V4_MODELS", ["ease", "cb_ext", "pop_recent_ext", "pop_recent"])
+    monkeypatch.setattr(v4, "V4_MODELS", ["ease", "cb_ext", "pop_recent_ext", "pop_recent", "cb_emb_ext"])
     return ctx, d, es_test
 
 
@@ -184,7 +314,7 @@ def test_e2e_fit_rescore_report(tmp_path, monkeypatch):
     from steam_rec.pipelines import modeling_v3 as v3
 
     ctx, d, es = _e2e(tmp_path, monkeypatch)
-    for m in ("ease", "cb_ext", "pop_recent_ext", "pop_recent"):
+    for m in ("ease", "cb_ext", "pop_recent_ext", "pop_recent", "cb_emb_ext"):
         res = v4.run_v4_fit(ctx, m)
         assert set(res) == {"A", "B"}
     for proto, splits in (("A", ("val", "test")), ("B", ("test",))):
@@ -209,13 +339,18 @@ def test_e2e_fit_rescore_report(tmp_path, monkeypatch):
     assert gate["all_match_v3"] and gate["missing_in_v4"] == 0 and gate["warm_targets_equal"] == 1.0
 
     out = v4.run_v4_report(ctx)
-    assert "ease" in out["systems"] and "★ production" in out["systems"]
+    assert "ease" in out["systems"] and any(s.startswith("★ v4.1") for s in out["systems"])
+    assert "★ v4.0 = H1(sasrec+0.25·ease)" in out["systems"] and "cb_emb_ext" in out["systems"]
     md = ctx.store.get_text(ctx.art(v4.NS, "report", "benchmark_v4.md"))
-    assert "Protocol B" in md and "cold-new" in md
+    assert "Protocol B" in md and "cold-new" in md and "coverage" in md and "New releases" in md
+    hv = ctx.get_json(ctx.art(v4.NS, "hybrid_val.json"))
+    assert {"new_hot30", "new_hot60", "new_hot90", "cb_emb_ext"} <= set(hv["sources"])
     met = ctx.get_json(ctx.art(v4.NS, "report", "metrics.json"))
     r = met["A"]["ease"]
     assert r["cold_ndcg@20"]["mean"] == 0.0                     # CF never recommends cold items
-    assert r["cold_exposure"] == 0.0
+    assert r["cold_exposure"] == 0.0 and "full_ndcg@10" in r and "warm_ndcg@20_vs_ease" not in r
+    assert "full_ndcg@20_vs_ease" in met["A"]["cb_ext"] and 0 < r["catalog_coverage"] <= 1
+    assert "diag" in met and met["diag"]["test"]["users"] > 0
     assert met["A"]["cb_ext"]["cold_exposure"] > 0
     ci = met["A"]["pop_recent_ext"]["full_ndcg@20"]
     assert ci["lo"] <= ci["mean"] <= ci["hi"]

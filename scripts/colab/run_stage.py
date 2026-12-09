@@ -220,10 +220,15 @@ def main():
             v4 = importlib.reload(v4)   # the kernel outlives execs: re-read STEAM_REC_V4_DRY, drop cached data
             ctx = _ctx("colab", SCALE, RUN_ID)
             name = stage.replace("v4", v4.NS, 1)
-            if stage == "v4-fit":
-                for m in [x for x in os.environ.get("MODELS", ",".join(v4.V4_MODELS)).split(",") if x]:
+            force = stage in os.environ.get("FORCE_STAGES", "").split(",")   # re-run despite the stage marker
+            if stage in ("v4-fit", "v4-weights"):
+                if stage == "v4-fit":
+                    fn, models = v4.run_v4_fit, os.environ.get("MODELS") or ",".join(v4.V4_MODELS)
+                else:   # weights kept for serving: SASRec refit B (WEIGHT_MODELS, default sasrec)
+                    fn, models = v4.run_v4_weights, os.environ.get("WEIGHT_MODELS") or "sasrec"
+                for m in [x for x in models.split(",") if x]:
                     try:
-                        res = run_stage(ctx, f"{name}.{m}", partial(v4.run_v4_fit, model=m))
+                        res = run_stage(ctx, f"{name}.{m}", partial(fn, model=m), force=force)
                         print(json.dumps({"stage": stage, "model": m, "status": "done",
                                           "metrics": res.get("metrics")}, default=str))
                     except Exception as e:  # noqa: BLE001 - next model; recorded and reported
@@ -234,7 +239,7 @@ def main():
                     checkpoint(RUN_ID)
                 continue
             fn = {"v4-targets": v4.run_v4_targets, "v4-rescore": v4.run_v4_rescore, "v4-report": v4.run_v4_report}[stage]
-            res = run_stage(ctx, name, fn)
+            res = run_stage(ctx, name, fn, force=force)
             checkpoint(RUN_ID)
             print(json.dumps({"stage": stage, "run_id": RUN_ID, "status": "done", "metrics": res.get("metrics")},
                              default=str))

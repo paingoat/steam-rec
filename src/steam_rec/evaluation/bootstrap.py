@@ -11,18 +11,31 @@ import numpy as np
 
 
 def per_user(items: np.ndarray, targets: list[np.ndarray], k: int) -> dict[str, np.ndarray]:
+    return per_user_multi(items, targets, (k,))
+
+
+def per_user_multi(items: np.ndarray, targets: list[np.ndarray], ks=(10, 20)) -> dict[str, np.ndarray]:
+    """Vectorised: one np.isin over (row, item) keys for all cut-offs. Users without targets score 0."""
     n = len(targets)
-    disc = 1.0 / np.log2(np.arange(2, k + 2))
-    rec, ndcg = np.zeros(n), np.zeros(n)
-    for i, (row, t) in enumerate(zip(items, targets, strict=True)):
-        if len(t) == 0:
-            continue
-        r = np.asarray(row[:k])
-        hit = np.isin(r, t) & (r >= 0)
-        m = min(k, len(t))
-        rec[i] = hit.sum() / m
-        ndcg[i] = disc[:len(r)][hit].sum() / disc[:m].sum()
-    return {f"recall@{k}": rec, f"ndcg@{k}": ndcg}
+    kmax = max(ks)
+    it = np.asarray(items)[:, :kmax].astype(np.int64).reshape(n, -1)
+    lens = np.fromiter((len(t) for t in targets), np.int64, n)
+    out: dict[str, np.ndarray] = {}
+    if n == 0:
+        return {f"{m}@{k}": np.zeros(0) for k in ks for m in ("recall", "ndcg")}
+    tg = np.concatenate([np.asarray(t, np.int64).ravel() for t in targets] + [np.zeros(0, np.int64)])
+    span = int(max(it.max(initial=0), tg.max(initial=0))) + 2
+    rows = np.arange(n, dtype=np.int64)
+    hit = np.isin(rows[:, None] * span + it, np.repeat(rows, lens) * span + tg) & (it >= 0)
+    for k in ks:
+        h = hit[:, :k]
+        disc = 1.0 / np.log2(np.arange(2, h.shape[1] + 2))
+        m = np.minimum(k, lens)
+        idcg = np.concatenate([[1.0], np.cumsum(1.0 / np.log2(np.arange(2, k + 2)))])[m]
+        has = lens > 0
+        out[f"recall@{k}"] = np.where(has, h.sum(1) / np.maximum(m, 1), 0.0)
+        out[f"ndcg@{k}"] = np.where(has, (h * disc).sum(1) / idcg, 0.0)
+    return out
 
 
 def weights(n: int, n_boot: int = 1000, seed: int = 0) -> np.ndarray:

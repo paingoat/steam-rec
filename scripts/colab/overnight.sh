@@ -151,24 +151,44 @@ finish_v4() {  # report + metrics + validation hybrids, then stop the VM
   local A="/content/work/lake/artifacts/$RID/v4"
   mkdir -p reports/v4
   c download -s "$COLAB_SESS" "$A/report/benchmark_v4.md" reports/benchmark_v4.md < /dev/null >> "$OVL" 2>&1
-  for f in report/metrics.json hybrid_val.json rescore.json inputs/meta.json; do
+  for f in report/metrics.json hybrid_val.json rescore.json inputs/meta.json weights/sasrec_B.json; do
     c download -s "$COLAB_SESS" "$A/$f" "reports/v4/$(basename "$f")" < /dev/null >> "$OVL" 2>&1 || handoff "⚠️ download $f failed"
   done
   c stop -s "$COLAB_SESS" < /dev/null >> "$OVL" 2>&1
   sleep 5; vm_alive && handoff "⚠️ session still listed after stop" || handoff "🏁 v4 done, VM stopped. Report: reports/benchmark_v4.md"
 }
 
+# trap: a run that ends on an error must not leave the VM burning CU. Kept: exit 0 (finish stops it), 3
+# (NEED_DRIVE_AUTH: the mount continues on this VM), and 4 when KEEP_VM_ON_FAIL=1 (an agent is watching and fixes
+# the code on the live VM; it must stop the VM itself).
+on_exit() {
+  local rc=$?
+  (( rc == 0 || rc == 3 )) && return
+  if [[ ${KEEP_VM_ON_FAIL:-0} == 1 && $rc == 4 ]]; then handoff "exit 4, KEEP_VM_ON_FAIL=1: VM $COLAB_SESS kept"; return; fi
+  if vm_alive; then handoff "exit $rc: stopping VM $COLAB_SESS"; c stop -s "$COLAB_SESS" < /dev/null >> "$OVL" 2>&1; fi
+}
+trap on_exit EXIT
+
 V4ALL="v4.dry v4.targets v4.rescore v4.fit.sasrec v4.fit.ease v4.fit.cb_ext v4.fit.two_tower_cold v4.fit.pop_recent_ext
 v4.fit.pop_recent v4.fit.ials v4.report"
+# v4.1 (V4SET=b): models and hybrids added after v4.0; report re-run over all candidates
+V4B="v4.dry2 v4.fit.two_tower v4.fit.cb_emb_ext v4.fit.two_tower_cold_fx v4.weights.sasrec v4.report2"
 ALL="data smoke gold train export gpu.pop_recent gpu.ease gpu.ials gpu.cb_emb gpu.sasrec gpu.two_tower refit
 eval.pop_recent eval.ease eval.ials eval.cb_emb eval.sasrec eval.two_tower evaluate report"
 declare -A FITS=([pop_recent]=10 [ease]=10 [ials]=4 [cb_emb]=10 [sasrec]=1 [two_tower]=1)
 handoff "overnight.sh start: run $RID (smoke $SRID), pid $$"
 [[ $VER == v4 ]] && ALL=$V4ALL
+[[ $VER == v4 && ${V4SET:-a} == b ]] && ALL=$V4B
 for ph in ${PHASES:-$ALL}; do
   case $ph in
     v4.dry) run_phase "$ph" 3600 1 STAGES=v4-targets,v4-rescore,v4-fit,v4-report STEAM_REC_V4_DRY=1 \
               MODELS=sasrec,cb_ext,two_tower_cold,pop_recent_ext,pop_recent SCALE=full RUN_ID="$RID" ;;
+    v4.dry2) run_phase "$ph" 3600 1 STAGES=v4-fit,v4-weights,v4-report STEAM_REC_V4_DRY=1 FORCE_STAGES=v4-report \
+              MODELS=two_tower,cb_emb_ext,two_tower_cold_fx WEIGHT_MODELS=sasrec SCALE=full RUN_ID="$RID" ;;
+    v4.weights.*) m=${ph#v4.weights.}; run_phase "$ph" 3600 1 STAGES=v4-weights WEIGHT_MODELS="$m" \
+              STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" ;;
+    v4.report2) run_phase "$ph" 3600 1 STAGES=v4-report FORCE_STAGES=v4-report STEAM_REC_V4_DRY=0 SCALE=full \
+              RUN_ID="$RID" && finish_v4 ;;
     v4.targets|v4.rescore) run_phase "$ph" 3600 1 STAGES="v4-${ph#v4.}" STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" ;;
     v4.fit.*) m=${ph#v4.fit.}; run_phase "$ph" 5400 1 STAGES=v4-fit MODELS="$m" STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" ;;
     v4.report) run_phase "$ph" 3600 1 STAGES=v4-report STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" && finish_v4 ;;
