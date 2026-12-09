@@ -1,0 +1,18 @@
+{
+  "epochs": 6,
+  "weights": {
+    "path": "sasrec_B.pt",
+    "bytes": 16825199,
+    "sha256": "ae998ecca661787d7f72196931fb8729836cc341560ecfb259bc42551876d12c"
+  },
+  "test": {
+    "warm": 0.09775081687920441,
+    "full": 0.08330964707501358
+  },
+  "fit_test": {
+    "warm": 0.09775081687920441,
+    "full": 0.08330964707501358
+  },
+  "max_abs_diff": 0.0,
+  "reproduces_fit": true
+}

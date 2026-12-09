@@ -94,3 +94,14 @@ def fit(fd: FitData, params: dict, hooks):
                              float(params["w_emb"])), int(params["neighbors"]))
     hooks["extra"] = {"sim_nnz": int(sim.nnz)}
     return scorer(fd, sim)
+
+
+def fit_ext(fd: FitData, params: dict, hooks):
+    """v4: the same item-kNN over the EXTENDED item space (rows 0..n_items-1 = indexed items, then cold catalog
+    items). hooks: {'x_tag': CSR [n_ext, V], 'emb': dense [n_ext, d]}. Neighbours of an indexed item may be cold
+    items, so a user's (indexed) history scores cold items from content alone: score = X_user @ S[:n_items]."""
+    sim = knn_dense(combined(hooks["x_tag"], hooks["emb"], float(params.get("w_tag", 1.0)),
+                             float(params["w_emb"])), int(params["neighbors"]))
+    sim = sim[:fd.n_items]
+    hooks["extra"] = {"sim_nnz": int(sim.nnz), "cold_links": int((sim.indices >= fd.n_items).sum())}
+    return scorer(fd, sim.tocsr())
