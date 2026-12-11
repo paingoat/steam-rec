@@ -5,7 +5,8 @@
 > Cập nhật 08/12/2026: dữ liệu v3 đã có đủ trên HF, không cần Drive, Colab hay token.
 > **Cập nhật 11/12/2026 (v4.1):** streaming đã merge vào `main` (PR #8). Top-K trên HF đã đổi sang **5 hệ của v4.1**
 > (`sasrec`, `ease`, `pop_recent_ext`, `h1`, `h1_new_hot`) trên 100k user mới, có cả game lạnh. Đáp án hit-rate ở mục 4
-> đã đổi theo. Chạy lại `fetch_stream.py` rồi `check_reference.py`. Số của bản v3 cũ còn trong `docs/streaming-report.md`.
+> đã đổi theo, và đã kiểm khớp tuyệt đối bằng toàn bộ stack (producer → `stream_job --once` → `check_reference.py`).
+> Chạy lại `fetch_stream.py` trước khi demo. Số của bản v3 cũ còn trong `docs/streaming-report.md`.
 
 ## 0. Tóm tắt cho agent
 

@@ -139,6 +139,7 @@ CU: < 0,05 (152,90 → 152,86). Bundle: 10 triệu dòng, 13,1 MB; catalog 46.41
   `new_hot` đóng băng ngày 01/11 cũ dần. Online xác nhận điều val không trả lời được: slot này cần làm mới thường xuyên.
 - Đã publish lên HF `paingoat/steam-rec-demo/replay/` (ghi đè bản v3, còn trong lịch sử commit của HF) và kiểm tra lại
   bằng `fetch_stream.py`: SHA khớp, đủ 5 hệ.
-- Chưa chạy lại E2E Docker trên máy này (cần tải image khoảng 1,5–2 GB). `stream_job.py` không phụ thuộc tên model;
-  `check_reference.py` sẽ so với đáp án mới khi chạy lại stack.
+- E2E Docker trên máy local (11:00–11:08): Kafka + producer (2.284.830 review, 19,8 s) + `stream_job --once`
+  (46 batch, driver 1,5 GB, không bật `kafka-ui` vì RAM trống chỉ khoảng 5 GB) → `check_reference.py`:
+  **exact match** cho cả 5 hệ và mọi tuần. Image Spark job 1,67 GB, Kafka 4.1.0. Đã tắt stack sau khi chạy (`data/stream/` giữ lại cho dashboard).
 
