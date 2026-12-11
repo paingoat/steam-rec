@@ -1,0 +1,108 @@
+# Streaming stack: Kafka (KRaft, 1 node) + Kafka UI. Contract: docs/infra-contract.md.
+# Run scripts/infra/net.sh first (external network steam-rec-net), then:
+#   docker compose -f infra/stream/docker-compose.yml up -d
+name: steam-rec-stream
+services:
+  kafka:
+    image: apache/kafka:4.1.0
+    container_name: steam-rec-kafka
+    # infra/stream/.env (optional) only feeds ${...} below; not env_file, since the image turns every KAFKA_* var
+    # into a broker property.
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://127.0.0.1:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: ${KAFKA_HEAP_OPTS:--Xmx512m -Xms512m}
+    ports:
+      - "127.0.0.1:9094:9094"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    mem_limit: 1g
+    memswap_limit: 1g
+    healthcheck:
+      # Small heap for the CLI JVM so the check fits next to the broker inside mem_limit.
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS=-Xmx64m /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 15s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  # One-shot: create topic steam.reviews (3 partitions, key = user_id). Idempotent.
+  kafka-init:
+    image: apache/kafka:4.1.0
+    container_name: steam-rec-kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_HEAP_OPTS: -Xmx128m
+    command:
+      - /opt/kafka/bin/kafka-topics.sh
+      - --bootstrap-server=kafka:9092
+      - --create
+      - --if-not-exists
+      - --topic=${KAFKA_TOPIC:-steam.reviews}
+      - --partitions=${KAFKA_PARTITIONS:-3}
+      - --replication-factor=1
+    mem_limit: 256m
+    memswap_limit: 256m
+    restart: "no"
+
+  kafka-ui:
+    image: ghcr.io/kafbat/kafka-ui:v1.2.0
+    container_name: steam-rec-kafka-ui
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      KAFKA_CLUSTERS_0_NAME: steam-rec
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      JAVA_OPTS: -Xmx256m
+    ports:
+      - "127.0.0.1:8090:8080"
+    mem_limit: 512m
+    memswap_limit: 512m
+    restart: unless-stopped
+
+  # Spark Structured Streaming job (streaming/stream_job.py). Not started by a plain `up`; run it with
+  #   docker compose -f infra/stream/docker-compose.yml run --rm stream-job [--once]
+  # Repo is mounted at /app: reads data/replay/, writes data/stream/ on the host.
+  stream-job:
+    build: ./spark
+    image: steam-rec-stream-job:spark-4.0.5
+    container_name: steam-rec-stream-job
+    profiles: ["job"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+    working_dir: /app
+    volumes:
+      - ../..:/app
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      SPARK_DRIVER_MEMORY: ${STREAM_DRIVER_MEMORY:-2g}
+    entrypoint: ["python", "-m", "streaming.stream_job"]
+    ports:
+      - "127.0.0.1:4041:4040"  # Spark UI (4040 on the host is the main branch's driver)
+    mem_limit: 3g
+    memswap_limit: 3g
+
+volumes:
+  kafka-data:
+
+networks:
+  default:
+    name: steam-rec-net
+    external: true

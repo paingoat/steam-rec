@@ -48,6 +48,19 @@ dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute t
   (lake là `data/lake/`, không cần MinIO hay Colab).
 - Người làm web không cần Colab: các quy tắc Colab bên dưới chỉ áp dụng cho pipeline.
 
+## Nhánh streaming (Kafka) — đọc `docs/streaming-kafka.md` trước khi làm
+
+- Code streaming đặt trong `streaming/` (docker-compose trong `infra/stream/`); hiển thị web thì thêm adapter trong `web/`.
+- Docker: theo `docs/infra-contract.md` (network ngoài `steam-rec-net`, project `steam-rec-stream`, service `kafka`/`kafka-ui`,
+  cổng cố định). Chỉ sửa `infra/stream/`; compose của nhánh chính là `infra/compose.yaml`, không đụng tới.
+- **Không sửa `src/steam_rec/`, `configs/`, `scripts/colab/`, `scripts/demo/`**; thư viện mới vào dependency group
+  `stream` của `pyproject.toml`.
+- Dữ liệu: `uv run --with huggingface_hub python scripts/demo/fetch_stream.py` → `data/replay/` (replay, top-20 của
+  4 mô hình, catalog, manifest). Không cần Colab/MinIO/Drive/token.
+- **Không** dùng `topk/` của bundle demo cho hit-rate (che cả review giai đoạn test nên luôn bằng 0).
+- Tiêu chí đúng: phát lại hết replay thì hit-rate mỗi mô hình khớp `stream_manifest.json["reference_hit_rate"]`
+  (SASRec 0.1810, EASE 0.1401, ALS 0.1141, pop_recent 0.1131).
+
 ## Google Colab CLI
 
 - CLI: `colab` (PyPI `google-colab-cli`, cài bằng `uv tool install google-colab-cli`; nâng cấp `uv tool upgrade google-colab-cli`).

@@ -46,6 +46,7 @@ Trong network, gọi nhau bằng **tên service** (hostname). Cổng ra host lu�
 | `web-frontend` | chính | 3000 | 3000 | Next.js |
 | **`kafka`** | **streaming** | **9092** (listener `PLAINTEXT`, cho container) | **9094** (listener `EXTERNAL`, cho producer chạy trên host) | KRaft 1 node |
 | **`kafka-ui`** | **streaming** | 8080 | **8090** | |
+| **`stream-job`** | **streaming** | UI 4040 | **4041** | Spark UI của job streaming (4040 trên host là driver nhánh chính) |
 | (dự trữ) `prometheus`, `grafana` | sau | 9090 / 3000 | 9090 / 3001 | chưa làm |
 
 Quy ước cho streaming:
