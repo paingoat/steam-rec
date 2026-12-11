@@ -78,8 +78,13 @@ của bản v3. Đáp án mới (`docs/streaming-kafka.md`, mục 4) do `scripts
 | **H1 + slot game mới** | 153.695 | 30.337 | **0.1974** | 0.0943 |
 
 Slot "game mới đang hot" hơn H1 17% tổng, nhưng lợi thế giảm dần qua các tuần (+0,060 → +0,003) vì danh sách đóng băng
-ngày 01/11. Cần chạy lại stack (`fetch_stream.py` → producer → `stream_job.py --once` → `check_reference.py`) để xác
-nhận `OK: exact match` với dữ liệu mới.
+ngày 01/11.
+
+**Đã chạy lại toàn bộ stack với dữ liệu v4.1** (11/12/2026, Ubuntu 26.04, Docker native, không có `kafka-ui`, driver
+1,5 GB vì máy còn khoảng 5 GB RAM trống): producer `--rate 0` phát 2.284.830 review trong 19,8 s (115.671/s, 0 lỗi),
+`stream_job --once` xử lý hết trong 46 batch (khoảng 77.000–87.000 review/s mỗi batch, nhanh hơn Docker Desktop vì bind
+mount native), `check_reference.py` in **`OK: exact match with reference_hit_rate (all models, all weeks)`** cho cả 5
+hệ. Dashboard (render headless bằng `streamlit.testing`) hiện đủ 5 hệ, cột hit game lạnh khớp đáp án.
 
 ## 3. Benchmark
 
