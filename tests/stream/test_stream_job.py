@@ -51,7 +51,9 @@ def test_parse_kafka_value(spark):
                         "date": "2022-11-01", "sent_at": "2026-12-10T09:00:00.123Z"})
     row = parse(spark.createDataFrame([(bytearray(value.encode()),)], "value binary")).first()
     assert (row.user_id, row.app_id, row.is_recommended, row.date) == (7, 9, True, dt.date(2022, 11, 1))
-    assert row.sent_at == dt.datetime(2026, 12, 10, 9, 0, 0, 123000)  # session time zone is UTC
+    # PySpark hands back naive datetimes in the machine's local zone, so compare as an aware UTC instant
+    sent_utc = row.sent_at.astimezone(dt.UTC)
+    assert sent_utc == dt.datetime(2026, 12, 10, 9, 0, 0, 123000, tzinfo=dt.UTC)
 
 
 def test_check_reference_sums_batches(tmp_path):
