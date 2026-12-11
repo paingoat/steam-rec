@@ -56,10 +56,12 @@ dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute t
 - **Không sửa `src/steam_rec/`, `configs/`, `scripts/colab/`, `scripts/demo/`**; thư viện mới vào dependency group
   `stream` của `pyproject.toml`.
 - Dữ liệu: `uv run --with huggingface_hub python scripts/demo/fetch_stream.py` → `data/replay/` (replay, top-20 của
-  4 mô hình, catalog, manifest). Không cần Colab/MinIO/Drive/token.
+  5 hệ v4.1, catalog, manifest). Không cần Colab/MinIO/Drive/token.
 - **Không** dùng `topk/` của bundle demo cho hit-rate (che cả review giai đoạn test nên luôn bằng 0).
-- Tiêu chí đúng: phát lại hết replay thì hit-rate mỗi mô hình khớp `stream_manifest.json["reference_hit_rate"]`
-  (SASRec 0.1810, EASE 0.1401, ALS 0.1141, pop_recent 0.1131).
+- Tiêu chí đúng: phát lại hết replay thì hit-rate mỗi hệ khớp `stream_manifest.json["reference_hit_rate"]`
+  (v4.1, từ 11/12: SASRec 0.1638, EASE 0.1269, H1 0.1692, pop_recent_ext 0.1165, H1_new_hot 0.1974).
+- Top-K streaming do stage `v4-stream` xuất (`VER=v4 PHASES=v4.stream COLAB_GPU=cpu scripts/colab/overnight.sh`),
+  rồi `scripts/demo/verify_stream.py` → `publish_stream.py`.
 
 ## Google Colab CLI
 

@@ -345,14 +345,40 @@ def _topk_frame(users: np.ndarray, items: np.ndarray, user_ids: pd.Series, app_i
                          "rank": rank[keep], "model": model})
 
 
-def run_stream_bundle(ctx: Ctx) -> dict:
-    """artifacts/<run>/stream/: topk_stream.parquet, catalog.parquet, stream_manifest.json (published to HF)."""
+STREAM_FILES = ("topk_stream.parquet", "catalog.parquet")
+
+
+def write_stream_bundle(ctx: Ctx, parts: tuple[str, ...], frames: list[pd.DataFrame], cat: pd.DataFrame,
+                        protocol: str, models: dict, extra: dict | None = None) -> dict:
+    """artifacts/<run>/<parts>/: topk_stream.parquet (user_id, app_id, rank, model, run_id), catalog.parquet and
+    stream_manifest.json (SHA-256 per file). Shared by the v3 and v4.1 exports, read by the Kafka branch."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
     from steam_rec.common.run_id import git_commit
     from steam_rec.storage.store import sha256_file
 
+    topk = pd.concat(frames, ignore_index=True).sort_values(["model", "user_id", "rank"], kind="stable")
+    topk["run_id"] = ctx.run_id
+    out = gc.lake_path(ctx, ctx.art(*parts))
+    out.mkdir(parents=True, exist_ok=True)
+    schema = pa.schema([("user_id", pa.int64()), ("app_id", pa.int32()), ("rank", pa.int16()),
+                        ("model", pa.string()), ("run_id", pa.string())])   # explicit: pandas 3 strings -> large_string
+    pq.write_table(pa.Table.from_pandas(topk[schema.names], schema=schema, preserve_index=False),
+                   out / "topk_stream.parquet", compression="zstd")
+    pq.write_table(pa.Table.from_pandas(cat, preserve_index=False), out / "catalog.parquet", compression="zstd")
+    files = {f: {"sha256": sha256_file(out / f), "bytes": (out / f).stat().st_size} for f in STREAM_FILES}
+    man = {"run_id": ctx.run_id, "git_commit": git_commit(), **(extra or {}), "protocol": protocol,
+           "columns": {"user_id": "int64", "app_id": "int32", "rank": "int16 (1..K)", "model": "string",
+                       "run_id": "string"},
+           "models": models, "catalog_rows": len(cat), "files": files}
+    ctx.put_json(ctx.art(*parts, "stream_manifest.json"), man)
+    return {"rows": len(topk), "models": {m: v["users"] for m, v in models.items()},
+            "mb": round(files["topk_stream.parquet"]["bytes"] / 1e6, 1)}
+
+
+def run_stream_bundle(ctx: Ctx) -> dict:
+    """artifacts/<run>/stream/: topk_stream.parquet, catalog.parquet, stream_manifest.json (published to HF)."""
     users = _eval_test(ctx).users
     umap = ctx.read(ctx.gold("id_map_users")).select("user_idx", "user_id").toPandas()
     imap = ctx.read(ctx.gold("id_map_items")).select("item_idx", "app_id").toPandas()
@@ -364,28 +390,11 @@ def run_stream_bundle(ctx: Ctx) -> dict:
         models[m] = {"params": info["params"], "test_metrics": info["metrics"], "rows": len(df),
                      "users": int(df["user_id"].nunique())}
         frames.append(df)
-    topk = pd.concat(frames, ignore_index=True).sort_values(["model", "user_id", "rank"], kind="stable")
-    topk["run_id"] = ctx.run_id
-    out = gc.lake_path(ctx, ctx.art("stream"))
-    out.mkdir(parents=True, exist_ok=True)
-    schema = pa.schema([("user_id", pa.int64()), ("app_id", pa.int32()), ("rank", pa.int16()),
-                        ("model", pa.string()), ("run_id", pa.string())])   # explicit: pandas 3 strings -> large_string
-    pq.write_table(pa.Table.from_pandas(topk[schema.names], schema=schema, preserve_index=False),
-                   out / "topk_stream.parquet", compression="zstd")
     cat = (ctx.read(ctx.silver("game_catalog")).join(ctx.read(ctx.gold("id_map_items")), "app_id")
            .select("app_id", "title", "rating", "positive_ratio", "price_final", "tags").toPandas())
-    pq.write_table(pa.Table.from_pandas(cat, preserve_index=False), out / "catalog.parquet", compression="zstd")
-    files = {f: {"sha256": sha256_file(out / f), "bytes": (out / f).stat().st_size}
-             for f in ("topk_stream.parquet", "catalog.parquet")}
-    man = {"run_id": ctx.run_id, "git_commit": git_commit(),
-           "protocol": f"B: fit on train+val (< {ctx.cfg.split.t_test}), mask = items reviewed before "
-                       f"{ctx.cfg.split.t_test}, top-{_k(ctx)} for the {len(users)} test users of the benchmark",
-           "columns": {"user_id": "int64", "app_id": "int32", "rank": "int16 (1..K)", "model": "string",
-                       "run_id": "string"},
-           "models": models, "catalog_rows": len(cat), "files": files}
-    ctx.put_json(ctx.art("stream", "stream_manifest.json"), man)
-    return {"rows": len(topk), "models": {m: v["users"] for m, v in models.items()},
-            "mb": round(files["topk_stream.parquet"]["bytes"] / 1e6, 1)}
+    protocol = (f"B: fit on train+val (< {ctx.cfg.split.t_test}), mask = items reviewed before "
+                f"{ctx.cfg.split.t_test}, top-{_k(ctx)} for the {len(users)} test users of the benchmark")
+    return write_stream_bundle(ctx, ("stream",), frames, cat, protocol, models)
 
 
 # ------------------------------------------------------------------ report

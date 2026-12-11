@@ -54,6 +54,16 @@ Vì vậy lợi ích **phụ thuộc vào chu kỳ retrain**:
 - Slot `new_hot` (1 slot, game phát hành ≤ 30 ngày) để sau cờ.
 - Bật slot nếu chu kỳ retrain dài hơn khoảng 2 tuần.
 
+## Bằng chứng online (Kafka, 11/12)
+
+Phát lại 2 tháng review giai đoạn test (153.695 review tích cực của 100k user) qua top-20 đóng băng ngày 01/11:
+
+- H1 0,1692 > SASRec 0,1638 > EASE 0,1269 (H1 hơn SASRec ở 8/9 tuần).
+- **H1 + 1 slot `new_hot`: 0,1974 (+17% so với H1)**, trong đó 5.154 hit là game lạnh.
+- Nhưng lợi thế giảm từ +0,060 ở tuần đầu xuống +0,003 ở tuần cuối, vì danh sách "game mới đang hot" cũng bị đóng
+  băng. Nếu bật slot (phương án B/C), danh sách này phải làm mới thường xuyên, ví dụ hằng ngày. Việc này rẻ, vì
+  streaming đã đếm game hot theo ngày.
+
 ## Hạn chế
 
 - **Biến thể thiết kế sau khi xem test:** H5, H6 (`new_hot`) và β > 1 được thêm sau khi đã thấy kết quả test của v4.0. Bước

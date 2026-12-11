@@ -39,10 +39,11 @@ ensure_vm() {
   vm_alive && return 0
   rm -f "$ST/vm_sha" "$ST/vm_drive"
   log "creating session $COLAB_SESS ($COLAB_GPU)"
-  local rounds=${VM_ROUNDS:-20}
+  local rounds=${VM_ROUNDS:-20} acc=(--gpu "$COLAB_GPU")
+  [[ $COLAB_GPU == cpu ]] && acc=()   # COLAB_GPU=cpu: CPU runtime (numpy-only stages such as v4.stream)
   for i in $(seq 1 "$rounds"); do  # owner decision 2026-12-07: A100 only, no L4 fallback
     for hm in $([[ ${COLAB_HIGHMEM:-0} == 1 ]] && echo --high-mem) ""; do
-      c new -s "$COLAB_SESS" --gpu "$COLAB_GPU" $hm < /dev/null >> "$OVL" 2>&1 && vm_alive &&
+      c new -s "$COLAB_SESS" "${acc[@]}" $hm < /dev/null >> "$OVL" 2>&1 && vm_alive &&
         { handoff "VM created ($COLAB_GPU ${hm:-standard}) at round $i"; return 0; }
       log "new $COLAB_GPU ${hm:-standard} failed (round $i/$rounds)"
     done
@@ -147,6 +148,16 @@ finish_stream() {  # files for HF (scripts/demo/verify_stream.py, publish_stream
   sleep 5; vm_alive && handoff "⚠️ session still listed after stop" || handoff "🏁 stream export done, VM stopped: $D"
 }
 
+finish_stream_v4() {  # v4.1 top-K for the Kafka branch (verify_stream.py, publish_stream.py), then stop the VM
+  local A="/content/work/lake/artifacts/$RID/stream_v4" D="data/inbox/stream/$RID-v41"
+  mkdir -p "$D"
+  for f in topk_stream.parquet catalog.parquet stream_manifest.json; do
+    c download -s "$COLAB_SESS" "$A/$f" "$D/$f" < /dev/null >> "$OVL" 2>&1 || handoff "⚠️ download $f failed"
+  done
+  c stop -s "$COLAB_SESS" < /dev/null >> "$OVL" 2>&1
+  sleep 5; vm_alive && handoff "⚠️ session still listed after stop" || handoff "🏁 v4.1 stream export done, VM stopped: $D"
+}
+
 finish_v4() {  # report + metrics + validation hybrids, then stop the VM
   local A="/content/work/lake/artifacts/$RID/v4"
   mkdir -p reports/v4
@@ -189,6 +200,9 @@ for ph in ${PHASES:-$ALL}; do
               STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" ;;
     v4.report2) run_phase "$ph" 3600 1 STAGES=v4-report FORCE_STAGES=v4-report STEAM_REC_V4_DRY=0 SCALE=full \
               RUN_ID="$RID" && finish_v4 ;;
+    # Kafka export of the v4.1 systems (not in V4ALL / V4B; CPU is enough): PHASES=v4.stream COLAB_GPU=cpu
+    v4.stream) run_phase "$ph" 2400 1 STAGES=v4-stream STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" &&
+              finish_stream_v4 ;;
     v4.targets|v4.rescore) run_phase "$ph" 3600 1 STAGES="v4-${ph#v4.}" STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" ;;
     v4.fit.*) m=${ph#v4.fit.}; run_phase "$ph" 5400 1 STAGES=v4-fit MODELS="$m" STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" ;;
     v4.report) run_phase "$ph" 3600 1 STAGES=v4-report STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" && finish_v4 ;;

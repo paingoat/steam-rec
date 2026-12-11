@@ -56,10 +56,11 @@ def check_topk(t: pa.Table, man: dict) -> None:
                 and pc.all(pc.equal(g["rank_count"], g["app_id_count_distinct"])).as_py()
                 and pc.min(g["rank_min"]).as_py() == 1 and pc.max(g["rank_max"]).as_py() <= k):
             raise SystemExit(f"{m}: duplicate rank/app or rank outside 1..{k}")
-        print(f"{m:<11} users={users:,} rows={sub.num_rows:,} (K={k})")
+        print(f"{m:<14} users={users:,} rows={sub.num_rows:,} (K={k})")
 
 
-def hit_rates(t: pa.Table, replay: pa.Table) -> dict:
+def hit_rates(t: pa.Table, replay: pa.Table, cold_ids: pa.Array | None = None) -> dict:
+    """cold_ids (v4.1 exports): app_ids outside the CF index; their hits are also counted apart (`cold_hits`)."""
     pos = replay.filter(replay["is_recommended"]).select(["user_id", "app_id", "date"])
     week = pc.subtract(pos["date"].cast(pa.timestamp("s")),
                        pc.multiply(pc.cast(pc.day_of_week(pos["date"]), pa.int64()),
@@ -72,17 +73,34 @@ def hit_rates(t: pa.Table, replay: pa.Table) -> dict:
         hit = cov.join(sub.append_column("hit", pa.array([1] * sub.num_rows, pa.int8())), ["user_id", "app_id"],
                        join_type="left outer")
         hit = hit.set_column(hit.schema.get_field_index("hit"), "hit", pc.fill_null(hit["hit"], 0))
+        cold = {}
+        if cold_ids is not None:
+            is_cold = pc.is_in(hit["app_id"], value_set=cold_ids)
+            cold = {"cold_hits": int(pc.sum(pc.if_else(is_cold, hit["hit"], pa.scalar(0, pa.int8()))).as_py() or 0),
+                    "cold_rows": int(pc.sum(is_cold.cast(pa.int64())).as_py() or 0)}
         weeks = hit.group_by("week").aggregate([("hit", "sum"), ("hit", "count")]).sort_by("week")
         out["models"][m] = {
             "covered_positive_rows": cov.num_rows,
             "covered_users": len(pc.unique(cov["user_id"])),
             "hits": int(pc.sum(hit["hit"]).as_py() or 0),
             "hit_rate": round((pc.sum(hit["hit"]).as_py() or 0) / max(1, cov.num_rows), 6),
+            **cold,
             "weekly": [{"week": str(w), "rows": int(n), "hits": int(h), "hit_rate": round(h / max(1, n), 6)}
                        for w, h, n in zip(weeks["week"].to_pylist(), weeks["hit_sum"].to_pylist(),
                                           weeks["hit_count"].to_pylist(), strict=True)],
         }
     return out
+
+
+def sanity(rates: dict[str, float]) -> str | None:
+    """Orderings every export must keep (only checked when both models are present). pop_recent_ext is not
+    ordered against sasrec: it recommends cold games, which the CF models cannot (v4 offline full: 0.0842 > 0.0833)."""
+    if min(rates.values()) <= 0:
+        return "a model has zero hit-rate"
+    for hi, lo in (("sasrec", "als"), ("sasrec", "pop_recent"), ("sasrec", "ease"), ("h1", "ease")):
+        if hi in rates and lo in rates and rates[hi] <= rates[lo]:
+            return f"{hi} <= {lo} on the replay"
+    return None
 
 
 def main() -> None:
@@ -95,15 +113,17 @@ def main() -> None:
     check_files(a.dir, man)
     t = pq.read_table(a.dir / "topk_stream.parquet")
     check_topk(t, man)
-    ref = hit_rates(t, pq.read_table(a.replay, columns=["user_id", "app_id", "is_recommended", "date"]))
+    cat = pq.read_table(a.dir / "catalog.parquet")
+    cold_ids = (pc.filter(cat["app_id"], pc.invert(cat["indexed"])) if "indexed" in cat.column_names else None)
+    ref = hit_rates(t, pq.read_table(a.replay, columns=["user_id", "app_id", "is_recommended", "date"]), cold_ids)
     for m, r in ref["models"].items():
-        print(f"{m:<11} hit-rate {r['hit_rate']:.4f}  ({r['hits']:,}/{r['covered_positive_rows']:,} positive reviews,"
-              f" {r['covered_users']:,} users)")
+        cold = f", cold games {r['cold_hits']:,} hits" if "cold_hits" in r else ""
+        print(f"{m:<14} hit-rate {r['hit_rate']:.4f}  ({r['hits']:,}/{r['covered_positive_rows']:,} positive reviews,"
+              f" {r['covered_users']:,} users{cold})")
     rates = {m: r["hit_rate"] for m, r in ref["models"].items()}
-    if min(rates.values()) <= 0:
-        raise SystemExit(f"a model has zero hit-rate: {rates}")
-    if "sasrec" in rates and "als" in rates and rates["sasrec"] <= rates["als"]:
-        raise SystemExit(f"sasrec <= als on the replay: {rates}")
+    bad = sanity(rates)
+    if bad:
+        raise SystemExit(f"{bad}: {rates}")
     man["reference_hit_rate"] = {"replay_sha256": sha256(a.replay), **ref}
     man_p.write_text(json.dumps(man, indent=2))
     print(f"ok: reference_hit_rate written to {man_p}")

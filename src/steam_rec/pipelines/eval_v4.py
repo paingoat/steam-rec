@@ -799,6 +799,88 @@ def run_v4_report(ctx: Ctx) -> dict:
     return {"selected": tuned["selected"], "systems": list(res["A"])}
 
 
+# ------------------------------------------------------------------ v4-stream (top-K of the v4.1 systems for Kafka)
+# Protocol B, test split, the 100k users of the `full` view (hash sample of users with a positive test review):
+# the snapshot a deployed system would serve on t_test. Rebuilt from the stored candidates (no fit), so the offline
+# ndcg of every exported list must equal the v4 report exactly (STREAM_GATE).
+NEW_HOT_SLOT = {"family": "H2_slots", "src": f"new_hot{NEW_HOT_DAYS}", "param": 1}
+STREAM_V4 = {
+    "sasrec": "SASRec, own top-20 (indexed items only)",
+    "ease": "EASE, own top-20 (indexed items only)",
+    "pop_recent_ext": f"positives of the last {NEW['pop_recent_ext']['days']} days over the extended item space "
+                      "(cold games included)",
+    "h1": "H1 = weighted RRF of SASRec (1.0) + EASE (0.25): v4.1 default",
+    "h1_new_hot": f"H1 with its last slot given to the top new release (first positive <= {NEW_HOT_DAYS} days "
+                  f"before t_test) ranked by positives of the last {NEW_HOT_DAYS} days, not in the history or "
+                  "in H1: option C (behind a flag)",
+}
+STREAM_GATE = {"sasrec": REF, "ease": "ease", "pop_recent_ext": "pop_recent_ext",
+               "h1": "★ v4.0 = H1(sasrec+0.25·ease)", "h1_new_hot": label(NEW_HOT_SLOT)}
+STREAM_TOL = 1e-5
+
+
+def stream_systems(c: dict, new_hot_side) -> dict[str, np.ndarray]:
+    """{model: [n_users, K] item_idx} for STREAM_V4; new_hot_side(base) -> {NEW_HOT_SLOT["src"]: side list}."""
+    base = base_list(c, V40)
+    out = {m: own_top(c[m]) for m in ("sasrec", "ease", "pop_recent_ext")}
+    out["h1"] = base
+    out["h1_new_hot"] = apply_hybrid(NEW_HOT_SLOT, c, base, new_hot_side(base))
+    return out
+
+
+def stream_gate(tops: dict[str, np.ndarray], sp: Split, ref: dict) -> dict:
+    """Offline ndcg@K (warm, full) of each exported list vs the v4 report (protocol B, test)."""
+    out = {}
+    for m, top in tops.items():
+        got = {v: round(_view_ndcg(top, sp, v), 6) for v in ("warm", "full")}
+        want = {v: ref[STREAM_GATE[m]][f"{v}_ndcg@{K}"]["mean"] for v in ("warm", "full")}
+        out[m] = {"ndcg": got, "report": want, "ok": all(abs(got[v] - want[v]) <= STREAM_TOL for v in got)}
+    return out
+
+
+def run_v4_stream(ctx: Ctx) -> dict:
+    """artifacts/<run>/stream_v4/: topk_stream.parquet, catalog.parquet, stream_manifest.json (published to HF)."""
+    from pyspark.sql import functions as F
+
+    d = _v4(ctx)
+    sp = d.split["test"]
+    c = _cands(ctx, "B", "test")
+    miss = [m for m in ("sasrec", "ease", "pop_recent_ext") if m not in c]
+    if miss:
+        raise RuntimeError(f"v4-stream needs the protocol-B test candidates of {miss}")
+    glob = new_hot_global(d.daily(), d.cut["test"], NEW_HOT_DAYS, d.rel())
+    with phase("v4.stream.systems"):
+        tops = stream_systems(c, lambda base: {NEW_HOT_SLOT["src"]: personal_list(glob, sp.masks, base)})
+    gate = stream_gate(tops, sp, ctx.get_json(ctx.art(NS, "report", "metrics.json"))["B"])
+    LOG.info("v4 stream gate: %s", gate)
+    if not DRY and not all(g["ok"] for g in gate.values()):
+        raise RuntimeError(f"v4-stream lists do not reproduce the v4 report: {gate}")
+    rows = np.flatnonzero(sp.flags["full"])
+    users = sp.users[rows]
+    umap = ctx.read(ctx.gold("id_map_users")).select("user_idx", "user_id").toPandas()
+    user_ids = umap.set_index("user_idx")["user_id"]
+    app_ids = d.items.set_index("item_idx")["app_id"]   # extended space: cold games map to their app_id too
+    frames, models = [], {}
+    for m, top in tops.items():
+        df = v3._topk_frame(users, top[rows], user_ids, app_ids, m)
+        models[m] = {"description": STREAM_V4[m], "offline_test_B": gate[m]["ndcg"], "rows": len(df),
+                     "users": int(df["user_id"].nunique()),
+                     "cold_share": round(float((top[rows] >= d.n_items).sum() / max(1, (top[rows] >= 0).sum())), 4)}
+        frames.append(df)
+    cat = (ctx.read(ctx.silver("game_catalog"))
+           .join(ctx.read(ctx.art(NS, "inputs", "items")).select("app_id", "cold"), "app_id")
+           .select("app_id", "title", "rating", "positive_ratio", "price_final", "tags", (~F.col("cold")).alias("indexed"))
+           .toPandas())   # indexed = in the CF index; the others are cold games (scored by content / popularity only)
+    t_test = ctx.cfg.split.t_test
+    protocol = (f"B: fit on train+val (< {t_test}), mask = items reviewed before {t_test}, top-{K} over the extended "
+                f"item space (cold games available before {t_test} included) for the {len(users)} users of the "
+                "v4 full view (test)")
+    extra = {"version": "v4.1", "n_indexed_items": d.n_items, "n_ext_items": d.n_ext,
+             "source": f"artifacts/<run>/{NS}/cand/<model>_B_test.npz + reports/benchmark_v4.md"}
+    return v3.write_stream_bundle(ctx, ("stream_v4",), frames, cat, protocol, models, extra) | {
+        "gate": {m: g["ok"] for m, g in gate.items()}}
+
+
 def _d(r: dict | None) -> str:
     return f"{r['diff']:+.4f} [{r['lo']:+.4f}, {r['hi']:+.4f}]" if r else "—"
 

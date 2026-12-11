@@ -1,7 +1,7 @@
 # streaming/
 
 Lớp streaming (Kafka + Spark Structured Streaming) của steam_rec: phát lại review giai đoạn test, tính game hot,
-hit-rate top-20 theo mô hình (SASRec, EASE, ALS, pop_recent), throughput và độ trễ.
+hit-rate top-20 theo hệ gợi ý (v4.1: SASRec, EASE, H1, pop_recent_ext, H1 + slot game mới), throughput và độ trễ.
 
 **Đặc tả, dữ liệu, đáp án và quy tắc: [`docs/streaming-kafka.md`](../docs/streaming-kafka.md). Đọc trước khi viết code.**
 

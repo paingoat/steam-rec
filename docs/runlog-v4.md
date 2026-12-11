@@ -107,3 +107,38 @@ Profile quan, A100. Số dư lúc bắt đầu: 158,29 CU.
    - Slot cố định (H2) là cách trộn hợp lý hơn.
    - H4 (Two-Tower lạnh đơn lẻ) cho val warm 0,074–0,081, dưới ngưỡng 0,0936.
 6. **Không chạy `spark_a`:** CF chỉ cho warm và đã có trong benchmark v3; cold = 0 theo định nghĩa.
+
+## Xuất top-K v4.1 cho streaming (11/12/2026)
+
+Mục tiêu: dashboard Kafka theo dõi đúng các hệ của v4.1 thay vì 4 model v3. Stage `v4-stream`
+(`eval_v4.run_v4_stream`) dựng lại top-20 từ candidate protocol B test đã lưu, **không fit lại**, cho 100k user của
+view `full`. 5 hệ: `sasrec`, `ease`, `pop_recent_ext`, `h1` (mặc định), `h1_new_hot` (H1 + 1 slot `new_hot30`,
+phương án C). Bỏ ALS vì không có trong v4 và không cùng tập user.
+
+| Mốc | Sự kiện |
+|---|---|
+| 10:40 | `VER=v4 PHASES=v4.stream COLAB_GPU=cpu COLAB_HIGHMEM=1 V4_CU_CAP=3`: VM CPU high-mem (54,8 GB RAM, 8 CPU) có ngay lượt đầu |
+| 10:42 | `NEED_DRIVE_AUTH`, Google đòi 2FA, chủ dự án nhấn trên điện thoại; agent hoàn tất mount |
+| 10:43–10:52 | Restore Silver/Gold (40 s) rồi artifact từ Drive (khoảng 8 phút, chậm nhất) |
+| 10:53 | Dựng 5 hệ trong 8,5 s; **gate khớp tuyệt đối** ndcg@20 warm/full của `benchmark_v4.md` cho cả 5 hệ; tải 3 file (15 MB), stop VM |
+
+CU: < 0,05 (152,90 → 152,86). Bundle: 10 triệu dòng, 13,1 MB; catalog 46.418 game (cờ `indexed`).
+
+Đáp án hit-rate (`verify_stream.py`, phát lại toàn bộ replay, 153.695 review tích cực của 100k user):
+
+| Hệ | Hit-rate | Hit game lạnh |
+|---|---|---|
+| sasrec | 0,1638 | 0 |
+| ease | 0,1269 | 0 |
+| **h1** | **0,1692** | 0 |
+| pop_recent_ext | 0,1165 | 8.253 |
+| **h1_new_hot** | **0,1974** | 5.154 |
+
+- H1 hơn SASRec ở 8/9 tuần, khớp offline.
+- `h1_new_hot` hơn H1 17% tổng, nhưng lợi thế giảm từ +0,060 (tuần đầu) xuống +0,003 (tuần cuối): danh sách
+  `new_hot` đóng băng ngày 01/11 cũ dần. Online xác nhận điều val không trả lời được: slot này cần làm mới thường xuyên.
+- Đã publish lên HF `paingoat/steam-rec-demo/replay/` (ghi đè bản v3, còn trong lịch sử commit của HF) và kiểm tra lại
+  bằng `fetch_stream.py`: SHA khớp, đủ 5 hệ.
+- Chưa chạy lại E2E Docker trên máy này (cần tải image khoảng 1,5–2 GB). `stream_job.py` không phụ thuộc tên model;
+  `check_reference.py` sẽ so với đáp án mới khi chạy lại stack.
+
