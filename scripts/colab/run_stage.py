@@ -238,7 +238,8 @@ def main():
                         print(json.dumps({"stage": stage, "model": m, "status": "failed", "error": str(e)[:500]}))
                     checkpoint(RUN_ID)
                 continue
-            fn = {"v4-targets": v4.run_v4_targets, "v4-rescore": v4.run_v4_rescore, "v4-report": v4.run_v4_report}[stage]
+            fn = {"v4-targets": v4.run_v4_targets, "v4-rescore": v4.run_v4_rescore, "v4-report": v4.run_v4_report,
+                  "v4-stream": v4.run_v4_stream}[stage]
             res = run_stage(ctx, name, fn, force=force)
             checkpoint(RUN_ID)
             print(json.dumps({"stage": stage, "run_id": RUN_ID, "status": "done", "metrics": res.get("metrics")},

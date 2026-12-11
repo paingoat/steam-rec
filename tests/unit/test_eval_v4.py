@@ -406,3 +406,99 @@ def gc_read(ctx, key):
     from steam_rec.models.gpu_common import read_parquet
 
     return read_parquet(ctx, key)
+
+
+# ------------------------------------------------------------------ v4-stream (Kafka export of the v4.1 systems)
+def _stream_lake(spark, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from steam_rec.pipelines.runner import Ctx
+    from steam_rec.storage.store import LocalStore
+
+    cfg = SimpleNamespace(split=SimpleNamespace(t_val="2022-09-01", t_test="2022-11-01"),
+                          dataset=SimpleNamespace(version=28))
+    ctx = Ctx(cfg=cfg, store=LocalStore(tmp_path), run_id="t", _spark=spark)
+    rng = np.random.default_rng(3)
+    nu, ni, nc = 6, 30, 4
+    cut = v4._day("2022-11-01")
+    sp = v4.Split(pd.DataFrame({
+        "user_idx": range(nu), "mask": [[u] for u in range(nu)],
+        "t_warm": [[10 + u] for u in range(nu)], "t_cold": [[ni + 1] if u in (0, 1, 4, 5) else [] for u in range(nu)],
+        "in_warm": [u < 5 for u in range(nu)], "in_full": [u < 4 for u in range(nu)],
+        "in_cold": [u in (0, 1, 4, 5) for u in range(nu)]}), ni)
+
+    def ranked(u, pool, width):
+        items = rng.permutation([i for i in pool if i != u])[:width]
+        return items, np.linspace(1.0, 0.1, width)
+
+    def cand(cold: bool) -> dict:
+        w = [ranked(u, range(ni), 25) for u in range(nu)]
+        out = {"w_items": np.array([x[0] for x in w], np.int32), "w_scores": np.array([x[1] for x in w], np.float32)}
+        if cold:
+            c = [ranked(-1, range(ni, ni + nc), nc) for _ in range(nu)]
+            out |= {"c_items": np.array([x[0] for x in c], np.int32),
+                    "c_scores": np.array([x[1] + 0.5 for x in c], np.float32)}
+        return out
+
+    for m, cold in (("sasrec", False), ("ease", False), ("pop_recent_ext", True)):
+        v4.save_cand(ctx, v4._cand_key(ctx, m, "B", "test"), cand(cold))
+    # new releases: cold item ni+1 (10 days before t_test, 50 positives) and indexed item 29 (5 days, 5 positives)
+    daily = pd.DataFrame({"item_idx": [*range(ni + nc), ni + 1, 29], "day": [cut - 400] * (ni + nc) + [cut - 10, cut - 5],
+                          "n": [1] * (ni + nc) + [50, 5]})
+    daily = daily[~daily["item_idx"].isin([ni + 1, 29]) | (daily["day"] > cut - 400)]
+    d = v4.V4Data.__new__(v4.V4Data)
+    d.ctx, d.n_items, d.n_ext, d.meta = ctx, ni, ni + nc, {"n_items": ni, "n_ext": ni + nc}
+    d.items = pd.DataFrame({"item_idx": range(ni + nc), "app_id": [500 + i for i in range(ni + nc)]})
+    d.split, d.cut, d._daily = {"test": sp}, {"val": cut - 61, "test": cut}, daily
+    monkeypatch.setitem(v4._DATA, "t", d)
+    spark.createDataFrame([(u, 1000 + u) for u in range(nu)], "user_idx int, user_id long").write.parquet(
+        ctx.uri(ctx.gold("id_map_users")))
+    spark.createDataFrame([(500 + i, f"g{i}", 4.0, 0.9, 9.99, ["rpg"]) for i in range(ni + nc)],
+                          "app_id int, title string, rating double, positive_ratio double, price_final double, "
+                          "tags array<string>").write.parquet(ctx.uri(ctx.silver("game_catalog")))
+    spark.createDataFrame([(i, 500 + i, i >= ni) for i in range(ni + nc)], "item_idx int, app_id int, cold boolean"
+                          ).write.parquet(ctx.uri(ctx.art(v4.NS, "inputs", "items")))
+    glob = v4.new_hot_global(daily, cut, v4.NEW_HOT_DAYS, d.rel())
+    tops = v4.stream_systems(v4._cands(ctx, "B", "test"),
+                             lambda base: {v4.NEW_HOT_SLOT["src"]: v4.personal_list(glob, sp.masks, base)})
+    report = {v4.STREAM_GATE[m]: {f"{v}_ndcg@20": {"mean": round(v4._view_ndcg(t, sp, v), 6)} for v in ("warm", "full")}
+              for m, t in tops.items()}
+    return ctx, d, glob, report
+
+
+def test_stream_v4_bundle(spark, tmp_path, monkeypatch):
+    import pyarrow.parquet as pq
+
+    from steam_rec.models.gpu_common import lake_path
+
+    ctx, d, glob, report = _stream_lake(spark, tmp_path, monkeypatch)
+    assert list(glob) == [d.n_items + 1, 29]                     # new releases only, by recent positives
+    ctx.put_json(ctx.art(v4.NS, "report", "metrics.json"), {"B": report})
+    out = v4.run_v4_stream(ctx)
+    assert all(out["gate"].values()) and set(out["models"]) == set(v4.STREAM_V4)
+    root = lake_path(ctx, ctx.art("stream_v4"))
+    t = pq.read_table(root / "topk_stream.parquet").to_pandas()
+    assert sorted(t["user_id"].unique()) == [1000, 1001, 1002, 1003]   # the users of the full view only
+    for (m, u), g in t.groupby(["model", "user_id"]):
+        assert sorted(g["rank"]) == list(range(1, 21)) and g["app_id"].is_unique, (m, u)
+        assert 500 + (u - 1000) not in set(g["app_id"])            # history is masked
+    h1, nh = (t[t["model"] == m].sort_values(["user_id", "rank"]) for m in ("h1", "h1_new_hot"))
+    same = h1["app_id"].to_numpy() == nh["app_id"].to_numpy()
+    assert (h1["rank"].to_numpy()[~same] == 20).all()            # only the last slot changes
+    assert set(nh.loc[nh["rank"] == 20, "app_id"]) <= {500 + d.n_items + 1, 529} | set(h1.loc[h1["rank"] == 20, "app_id"])
+    assert (nh["app_id"] == 500 + d.n_items + 1).any()             # the cold new release is served, as its app_id
+    assert (t.loc[t["model"].isin(["sasrec", "ease", "h1"]), "app_id"] < 500 + d.n_items).all()
+    cat = pq.read_table(root / "catalog.parquet").to_pandas().set_index("app_id")
+    assert len(cat) == d.n_ext and not cat.loc[500 + d.n_items, "indexed"] and cat.loc[500, "indexed"]
+    man = ctx.get_json(ctx.art("stream_v4", "stream_manifest.json"))
+    assert man["version"] == "v4.1" and set(man["models"]) == set(v4.STREAM_V4)
+    assert man["models"]["pop_recent_ext"]["cold_share"] > 0 == man["models"]["sasrec"]["cold_share"]
+    assert man["files"]["topk_stream.parquet"]["bytes"] == (root / "topk_stream.parquet").stat().st_size
+
+
+def test_stream_v4_gate_fails_on_mismatch(spark, tmp_path, monkeypatch):
+    ctx, _, _, report = _stream_lake(spark, tmp_path, monkeypatch)
+    report[v4.STREAM_GATE["h1"]]["full_ndcg@20"]["mean"] += 0.01
+    ctx.put_json(ctx.art(v4.NS, "report", "metrics.json"), {"B": report})
+    with pytest.raises(RuntimeError, match="do not reproduce"):
+        v4.run_v4_stream(ctx)

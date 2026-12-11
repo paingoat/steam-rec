@@ -22,10 +22,26 @@ STREAM = Path("data/stream")
 CATALOG = Path("data/replay/catalog.parquet")
 MANIFEST = Path("data/replay/stream_manifest.json")
 
-# Fixed model -> color (categorical slots 1-4 of the dataviz reference palette, validated): a model keeps its color.
-MODELS = ["sasrec", "ease", "als", "pop_recent"]
-COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100"]
-MODEL_COLOR = alt.Scale(domain=MODELS, range=COLORS)
+# Categorical slots in validated order (dataviz validator, light: worst adjacent CVD dE 9.1, normal-vision 19.9).
+# The model set comes from the manifest (v3: 4 models, v4.1: 5); a model's slot is fixed within its set, so its color
+# never depends on what else is on screen. Unknown models (none today) fall back to gray.
+COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#ee7fac"]
+OTHER = "#9c9a92"
+SETS = [["sasrec", "ease", "h1", "pop_recent_ext", "h1_new_hot"],   # v4.1: h1 = v4.1 default, h1_new_hot = option C
+        ["sasrec", "ease", "als", "pop_recent"]]                    # v3
+HIGHLIGHT = ["h1", "h1_new_hot"]   # the v4.1 production candidates: drawn thicker
+
+
+def model_order(names) -> list[str]:
+    """Models of the export in their fixed slot order (first set that covers them), unknown ones last."""
+    names = set(names)
+    known = max(SETS, key=lambda s: len(names & set(s)))
+    return [m for m in known if m in names] + sorted(names - set(known))
+
+
+def model_scale(order: list[str]) -> alt.Scale:
+    known = max(SETS, key=lambda s: len(set(order) & set(s)))
+    return alt.Scale(domain=order, range=[COLORS[known.index(m)] if m in known else OTHER for m in order])
 
 
 def read_partials(name: str) -> pd.DataFrame | None:
@@ -84,6 +100,8 @@ def hot_section(hot: pd.DataFrame, days: int, top_n: int) -> None:
 
 
 def hitrate_section(hr: pd.DataFrame) -> None:
+    ref = reference()["models"]
+    order = model_order(ref)
     weekly = hr.groupby(["week", "model"], as_index=False)[["events", "hits"]].sum()
     weekly["hit_rate"] = weekly["hits"] / weekly["events"]
     weekly["week"] = pd.to_datetime(weekly["week"])
@@ -95,9 +113,10 @@ def hitrate_section(hr: pd.DataFrame) -> None:
     base = alt.Chart(weekly).encode(
         x=alt.X("week:T", title="Tuần", axis=alt.Axis(format="%d/%m")),
         y=alt.Y("hit_rate:Q", title="Hit-rate", axis=alt.Axis(format=".2f")),
-        color=alt.Color("model:N", scale=MODEL_COLOR, title="Mô hình", sort=MODELS),
+        color=alt.Color("model:N", scale=model_scale(order), title="Mô hình", sort=order),
     )
-    lines = base.mark_line(strokeWidth=2)
+    lines = base.mark_line().encode(strokeWidth=alt.condition(
+        alt.FieldOneOfPredicate(field="model", oneOf=HIGHLIGHT), alt.value(3.5), alt.value(2)))
     points = base.mark_point(size=64, filled=True).encode(
         opacity=alt.condition(hover, alt.value(1), alt.value(0)),
         tooltip=[alt.Tooltip("week:T", format="%d/%m/%Y"), "model",
@@ -107,13 +126,14 @@ def hitrate_section(hr: pd.DataFrame) -> None:
     rule = alt.Chart(weekly).mark_rule(color="#9c9a92").encode(x="week:T").transform_filter(hover)
     st.altair_chart(lines + rule + points, width="stretch")
 
-    ref = reference()["models"]
     tot = hr.groupby("model", as_index=False)[["events", "hits"]].sum()
     tot["hit-rate"] = (tot["hits"] / tot["events"]).round(4)
     tot["tham chiếu (đủ replay)"] = [round(ref[m]["hits"] / ref[m]["covered_positive_rows"], 4) for m in tot["model"]]
     tot["% sự kiện đã qua"] = [round(100 * e / ref[m]["covered_positive_rows"], 1)
                               for m, e in zip(tot["model"], tot["events"], strict=True)]
-    tot = tot.set_index("model").reindex([m for m in MODELS if m in set(tot["model"])]).reset_index()
+    if any("cold_hits" in ref[m] for m in tot["model"]):   # v4.1 exports: share of the hits that are cold games
+        tot["trúng game lạnh (đủ replay)"] = [ref[m].get("cold_hits", 0) for m in tot["model"]]
+    tot = tot.set_index("model").reindex([m for m in order if m in set(tot["model"])]).reset_index()
     st.dataframe(tot, hide_index=True)
 
 
