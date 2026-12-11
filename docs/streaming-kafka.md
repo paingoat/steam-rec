@@ -3,6 +3,9 @@
 > **Người làm nhánh `stream/kafka` và agent của họ: đọc hết file này trước khi viết code.**
 > Hạn: **13/12/2026**, mở PR vào **`main`**. Đồ án nộp 14/12.
 > Cập nhật 08/12/2026: dữ liệu v3 đã có đủ trên HF, không cần Drive, Colab hay token.
+> **Cập nhật 11/12/2026 (v4.1):** streaming đã merge vào `main` (PR #8). Top-K trên HF đã đổi sang **5 hệ của v4.1**
+> (`sasrec`, `ease`, `pop_recent_ext`, `h1`, `h1_new_hot`) trên 100k user mới, có cả game lạnh. Đáp án hit-rate ở mục 4
+> đã đổi theo. Chạy lại `fetch_stream.py` rồi `check_reference.py`. Số của bản v3 cũ còn trong `docs/streaming-report.md`.
 
 ## 0. Tóm tắt cho agent
 
@@ -17,7 +20,7 @@
 | Không dùng | `topk/` trong bundle demo (`fetch_bundle.py`): hit-rate luôn bằng 0, xem mục 6 |
 | Kiểm tra trước PR | `uv run ruff check` và `uv run pytest -q` (CI chạy đúng hai lệnh này) |
 
-Trạng thái: **chưa có code streaming nào**. Mọi thứ trong mục 5 đều đang chờ làm.
+Trạng thái: mục 5 đã làm xong (PR #8, kiểm khớp tuyệt đối với đáp án v3). Từ 11/12, dữ liệu và đáp án là của v4.1.
 
 ## 1. Mục tiêu
 
@@ -32,7 +35,8 @@ Giả lập hệ thống chạy online: phát lại các review của **giai đo
 Gợi ý **không** được tính lại online. Top-20 là ảnh chụp tại ngày 01/11/2022 (như một hệ thống vừa deploy hôm đó),
 streaming chỉ tra cứu và đo đạc. Điều cần chứng minh:
 
-- Thứ tự các mô hình **giữ nguyên khi chạy online** (SASRec > EASE > ALS).
+- Thứ tự các mô hình **giữ nguyên khi chạy online** (H1 > SASRec > EASE).
+- Slot "game mới đang hot" (`h1_new_hot`) có lợi khi index CF đóng băng, và lợi ích đó giảm dần theo thời gian.
 - Hệ thống **giám sát được chất lượng theo thời gian**: hit-rate theo tuần, và phản ứng với sự kiện (mục 4: tuần sale
   21/11).
 
@@ -82,27 +86,31 @@ Review gốc Kaggle v28 có `date >= 2022-11-01`, đã sắp theo `date`. 2.284.
 | `user_id` | int64 | cùng id với replay |
 | `app_id` | int32 | game được gợi ý |
 | `rank` | int16 | 1–20, mỗi `(model, user_id)` không trùng rank và không trùng game |
-| `model` | string | `sasrec`, `ease`, `pop_recent`, `als` |
+| `model` | string | `sasrec`, `ease`, `pop_recent_ext`, `h1`, `h1_new_hot` |
 | `run_id` | string | `20261207T160150Z-1aed5df-v3full` |
 
-- 100.000 user × 20 × 4 mô hình = 8.000.000 dòng (9,8 MB). Cả 4 mô hình dùng **cùng** 100k user (user đánh giá test
-  của benchmark). Không có cột `score`: chỉ dùng `rank`.
+- 100.000 user × 20 × 5 hệ = 10.000.000 dòng (13 MB). Cả 5 hệ dùng **cùng** 100k user: view `full` của benchmark v4
+  (mẫu theo hash trong các user có review tích cực ở giai đoạn test). Không có cột `score`: chỉ dùng `rank`.
 - Cách tính (protocol B của benchmark): mô hình học trên dữ liệu trước 01/11/2022, chỉ che game user đã review
   **trước** 01/11/2022. Vì vậy game user review trong luồng có thể nằm trong top-20 của họ.
-- Recall@20 offline của chính các file này khớp `reports/benchmark_v3.md` (cột test B):
+- Gợi ý chọn trong **không gian item mở rộng** (46.418 game): ngoài 30.715 game trong index CF còn có game lạnh (ra mắt
+  trước 01/11/2022 nhưng chưa có trong index). Chỉ `pop_recent_ext` và slot cuối của `h1_new_hot` gợi ý được game lạnh.
+- ndcg@20 offline của chính các file này khớp **tuyệt đối** `reports/benchmark_v4.md` (test B), stage kiểm tra trước
+  khi ghi:
 
-| `model` | Mô hình | Recall@20 (test B) | Vai trò |
-|---|---|---|---|
-| `sasrec` | SASRec d128 (v3, tốt nhất) | 0.2187 | mô hình chính |
-| `ease` | EASE λ300 (v3) | 0.1579 | mô hình phụ |
-| `als` | Spark ALS rank 32 (mô hình của v2) | 0.1303 | baseline cũ |
-| `pop_recent` | Phổ biến 30 ngày gần nhất | 0.1456 | baseline không cá nhân hoá |
+| `model` | Hệ | ndcg@20 warm | ndcg@20 full | Vai trò |
+|---|---|---|---|---|
+| `sasrec` | SASRec d128 (v3) | 0.0978 | 0.0833 | mô hình đơn tốt nhất |
+| `ease` | EASE λ300 (v3) | 0.0703 | 0.0601 | mô hình phụ |
+| `pop_recent_ext` | phổ biến 30 ngày, cả game lạnh | 0.0331 | 0.0842 | baseline không cá nhân hoá |
+| `h1` | H1 = RRF của SASRec (1,0) + EASE (0,25) | **0.1004** | 0.0855 | **mặc định production của v4.1** |
+| `h1_new_hot` | H1, slot 20 thay bằng game mới đang hot (ra mắt ≤ 30 ngày trước 01/11, xếp theo review tích cực 30 ngày, bỏ game đã chơi và đã có trong H1) | 0.0986 | **0.0943** | phương án C (sau cờ / A/B test) |
 
 ### `data/replay/catalog.parquet`: tên game
 
-`app_id int32, title string, rating string, positive_ratio int32, price_final double, tags list<string>`. Gồm
-30.715 game của tập train. Một số game xuất hiện trên luồng (game mới ra tháng 11–12) **không có** trong catalog:
-khi đó hiển thị `app_id`, không được bỏ sự kiện.
+`app_id int32, title string, rating string, positive_ratio int32, price_final double, tags list<string>,
+indexed bool`. Gồm 46.418 game của không gian mở rộng; `indexed = false` là game lạnh (ngoài index CF). Game ra mắt
+từ 01/11 trở đi **không có** trong catalog: khi đó hiển thị `app_id`, không được bỏ sự kiện.
 
 ### Manifest
 
@@ -119,36 +127,39 @@ khi đó hiển thị `app_id`, không được bỏ sự kiện.
 - Hit-rate = số hit / số sự kiện được tính. Tính riêng cho từng `model`.
 - Theo tuần: nhóm theo **`date` của review** (event time, tuần bắt đầu thứ Hai), không theo thời điểm xử lý.
 
-Phát lại toàn bộ replay (1.969.179 review tích cực, trong đó 160.151 thuộc 100k user có top-20) phải ra:
+Phát lại toàn bộ replay (1.969.179 review tích cực, trong đó 153.695 thuộc 100k user có top-20) phải ra:
 
-| Mô hình | Hit | Sự kiện được tính | **Hit-rate** |
-|---|---|---|---|
-| `sasrec` | 28.991 | 160.151 | **0.1810** |
-| `ease` | 22.436 | 160.151 | **0.1401** |
-| `als` | 18.271 | 160.151 | **0.1141** |
-| `pop_recent` | 18.116 | 160.151 | **0.1131** |
+| Hệ | Hit | trong đó game lạnh | Sự kiện được tính | **Hit-rate** |
+|---|---|---|---|---|
+| `sasrec` | 25.182 | 0 | 153.695 | **0.1638** |
+| `ease` | 19.507 | 0 | 153.695 | **0.1269** |
+| `h1` | 26.001 | 0 | 153.695 | **0.1692** |
+| `pop_recent_ext` | 17.903 | 8.253 | 153.695 | **0.1165** |
+| `h1_new_hot` | 30.337 | 5.154 | 153.695 | **0.1974** |
 
 Theo tuần (hit-rate):
 
-| Tuần (thứ Hai) | Sự kiện được tính | sasrec | ease | pop_recent | als |
-|---|---|---|---|---|---|
-| 2022-10-31 | 10.097 | 0.172 | 0.158 | 0.099 | 0.122 |
-| 2022-11-07 | 11.790 | 0.165 | 0.158 | 0.084 | 0.125 |
-| 2022-11-14 | 11.202 | 0.152 | 0.139 | 0.075 | 0.111 |
-| 2022-11-21 | 51.773 | 0.209 | 0.123 | 0.164 | 0.104 |
-| 2022-11-28 | 17.305 | 0.177 | 0.146 | 0.103 | 0.120 |
-| 2022-12-05 | 13.485 | 0.157 | 0.141 | 0.076 | 0.110 |
-| 2022-12-12 | 12.556 | 0.169 | 0.150 | 0.087 | 0.122 |
-| 2022-12-19 | 15.030 | 0.171 | 0.150 | 0.087 | 0.120 |
-| 2022-12-26 | 16.913 | 0.172 | 0.146 | 0.093 | 0.119 |
+| Tuần (thứ Hai) | Sự kiện được tính | sasrec | ease | h1 | pop_recent_ext | h1_new_hot |
+|---|---|---|---|---|---|---|
+| 2022-10-31 | 10.342 | 0.148 | 0.134 | 0.160 | 0.156 | 0.220 |
+| 2022-11-07 | 11.567 | 0.145 | 0.140 | 0.157 | 0.112 | 0.193 |
+| 2022-11-14 | 11.118 | 0.133 | 0.123 | 0.144 | 0.141 | 0.221 |
+| 2022-11-21 | 51.049 | 0.184 | 0.108 | 0.180 | 0.144 | 0.213 |
+| 2022-11-28 | 16.346 | 0.162 | 0.135 | 0.172 | 0.104 | 0.192 |
+| 2022-12-05 | 12.532 | 0.146 | 0.131 | 0.155 | 0.076 | 0.167 |
+| 2022-12-12 | 11.586 | 0.160 | 0.141 | 0.171 | 0.090 | 0.184 |
+| 2022-12-19 | 13.809 | 0.162 | 0.143 | 0.167 | 0.084 | 0.176 |
+| 2022-12-26 | 15.346 | 0.165 | 0.140 | 0.174 | 0.080 | 0.177 |
 
 Nhận xét để đưa vào báo cáo:
 
-- Hit-rate online thấp hơn Recall@20 offline. Lý do: offline chỉ chấm game/user "warm" và lấy trung bình theo user,
-  còn luồng tính theo từng review và có cả game mới. Thứ tự các mô hình vẫn giữ nguyên.
-- Tuần 21/11 (Steam Autumn Sale) có lượng review gấp khoảng 4 lần tuần thường. Hit-rate của `pop_recent` tăng gấp
-  đôi (0.164), SASRec cũng tăng (0.209), còn EASE và ALS giảm. Đây là ví dụ cụ thể cho việc giám sát online.
-- Top-20 là ảnh chụp tĩnh nhưng hit-rate không giảm rõ trong 2 tháng.
+- **H1 hơn SASRec ở 8/9 tuần** (tổng 0.1692 so với 0.1638), khớp kết quả offline. Thứ tự H1 > SASRec > EASE giữ nguyên.
+- **`h1_new_hot` cao nhất: 0.1974, hơn H1 17%**. 5.154 hit đến từ game lạnh, là loại game mà CF không gợi ý được.
+- **Lợi thế của slot `new_hot` giảm dần:** hơn H1 +0.060 ở tuần đầu, chỉ còn +0.003 ở tuần cuối. Danh sách "game mới
+  đang hot" đóng băng tại 01/11 nên cũ dần. Đây là bằng chứng online cho quyết định chu kỳ cập nhật (xem
+  `reports/v4-tom-tat.md`): nếu dùng slot này thì danh sách cần làm mới thường xuyên, ví dụ hằng ngày từ chính luồng
+  review.
+- Tuần 21/11 (Steam Autumn Sale): lượng review gấp khoảng 4 lần. SASRec tăng (0.184), EASE giảm (0.108).
 
 Tự kiểm tra: viết `streaming/check_reference.py` đọc kết quả của stream job, so với
 `stream_manifest.json["reference_hit_rate"]["models"][m]["hits"]` và `["covered_positive_rows"]`. Kết quả phải khớp
@@ -190,10 +201,10 @@ Topic `steam.reviews`, 3 partition, key = `user_id` (dạng chuỗi), value JSON
 
 - PySpark của dự án là **4.0.5** (Scala 2.13), nên connector Kafka là
   `org.apache.spark:spark-sql-kafka-0-10_2.13:4.0.5` (`spark.jars.packages`). Cần Java 17.
-- Hit-rate: nạp `topk_stream.parquet` thành DataFrame tĩnh (8M dòng; lọc chỉ giữ `user_id, app_id, model`), lọc
+- Hit-rate: nạp `topk_stream.parquet` thành DataFrame tĩnh (10M dòng; lọc chỉ giữ `user_id, app_id, model`), lọc
   stream lấy review tích cực, rồi:
-  - **Mẫu số**: join stream với danh sách `(user_id, model)` có top-K. Cả 4 mô hình cùng 100k user, nên mỗi review
-    tích cực của 100k user này được tính một lần cho mỗi mô hình.
+  - **Mẫu số**: join stream với danh sách `(user_id, model)` có top-K. Cả 5 hệ cùng 100k user, nên mỗi review
+    tích cực của 100k user này được tính một lần cho mỗi hệ.
   - **Tử số**: left join theo `(user_id, app_id)` với top-K, đếm số dòng khớp theo `model`.
   - Nhóm theo `model` + `window(date, "7 days", startTime="4 days")`. Lưu ý: epoch 1970-01-01 là thứ Năm, nên cần
     `startTime="4 days"` để cửa sổ bắt đầu từ thứ Hai. Hoặc tự tính cột tuần bằng `date_trunc("week", date)`.
@@ -207,8 +218,8 @@ Topic `steam.reviews`, 3 partition, key = `user_id` (dạng chuỗi), value JSON
 
 ## 9. Nguồn gốc dữ liệu (để viết báo cáo)
 
-- Batch pipeline: `src/steam_rec/` (Spark, chạy trên Colab). Benchmark: `reports/benchmark_v3.md`, nhật ký
-  `docs/runlog-v3.md` (mục "Xuất top-K cho nhánh streaming").
-- Top-K streaming được tạo bởi stage `stream-topk` / `stream-als` / `stream-bundle` trong
-  `src/steam_rec/pipelines/modeling_v3.py`. Kiểm tra và đáp án do `scripts/demo/verify_stream.py` tạo ra.
+- Batch pipeline: `src/steam_rec/` (Spark, chạy trên Colab). Benchmark: `reports/benchmark_v4.md`, nhật ký
+  `docs/runlog-v4.md` (mục "Xuất top-K v4.1 cho streaming"). Bản v3 cũ: `reports/benchmark_v3.md`, `docs/runlog-v3.md`.
+- Top-K v4.1 do stage `v4-stream` (`run_v4_stream` trong `src/steam_rec/pipelines/eval_v4.py`) dựng lại từ candidate
+  protocol B đã lưu, không fit lại. Kiểm tra và đáp án do `scripts/demo/verify_stream.py` tạo ra.
 - Có vấn đề về dữ liệu thì báo chủ dự án, không tự tạo lại top-K.

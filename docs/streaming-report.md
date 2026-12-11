@@ -64,6 +64,23 @@ cả ba kịch bản:
 *Dashboard chụp lúc live (đã qua 1,07 triệu review, tới ngày 26/11): game hot 3 ngày gần nhất, hit-rate theo tuần
 (tuần sale vừa xuất hiện), throughput và độ trễ từng batch.*
 
+### Cập nhật v4.1 (11/12/2026)
+
+Dữ liệu trên HF đã đổi sang 5 hệ của v4.1 trên 100k user khác (view `full` của benchmark v4), nên bảng trên là số
+của bản v3. Đáp án mới (`docs/streaming-kafka.md`, mục 4) do `scripts/demo/verify_stream.py` tính trên file replay:
+
+| Hệ | Sự kiện được tính | Hit | Hit-rate tham chiếu | ndcg@20 full offline (test B) |
+|---|---|---|---|---|
+| SASRec | 153.695 | 25.182 | 0.1638 | 0.0833 |
+| EASE | 153.695 | 19.507 | 0.1269 | 0.0601 |
+| **H1** (SASRec + 0,25·EASE) | 153.695 | 26.001 | **0.1692** | 0.0855 |
+| pop_recent_ext | 153.695 | 17.903 | 0.1165 | 0.0842 |
+| **H1 + slot game mới** | 153.695 | 30.337 | **0.1974** | 0.0943 |
+
+Slot "game mới đang hot" hơn H1 17% tổng, nhưng lợi thế giảm dần qua các tuần (+0,060 → +0,003) vì danh sách đóng băng
+ngày 01/11. Cần chạy lại stack (`fetch_stream.py` → producer → `stream_job.py --once` → `check_reference.py`) để xác
+nhận `OK: exact match` với dữ liệu mới.
+
 ## 3. Benchmark
 
 `uv run --group stream python -m streaming.benchmark --rates 100,1000,5000 --seconds 90` (thêm một vòng 20.000/s × 30 s).
