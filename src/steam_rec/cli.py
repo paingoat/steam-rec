@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import typer
 
@@ -13,8 +14,8 @@ app = typer.Typer(no_args_is_help=True, add_completion=False)
 storage_app = typer.Typer(no_args_is_help=True)
 app.add_typer(storage_app, name="storage")
 
-EnvOpt = typer.Option("local", "--env", help="local | colab")
-ScaleOpt = typer.Option("smoke", "--scale", help="smoke | dev | full")
+EnvOpt = typer.Option("local", "--env", help="local | colab | cluster | demo")
+ScaleOpt = typer.Option("smoke", "--scale", help="fixture | smoke | dev | full")
 
 
 @app.callback()
@@ -48,6 +49,18 @@ def ingest_cmd(env: str = EnvOpt, raw_dir: str = typer.Option(None, help="use al
     cfg = load_config(env)
     m = ingest(cfg, get_store(cfg), Path(raw_dir) if raw_dir else None)
     typer.echo(json.dumps({"ingest_run_id": m["ingest_run_id"], "files": [(f["name"], f["size"]) for f in m["files"]]}))
+
+
+@app.command("fixture")
+def fixture_cmd(out: str = typer.Option("data/fixture/raw", "--out"), users: int = typer.Option(2000, "--users"),
+                items: int = typer.Option(300, "--items"), seed: int = typer.Option(42, "--seed")) -> None:
+    """Write a small deterministic dataset in the Kaggle layout (for the Docker cluster: --scale fixture).
+    Then: steam-rec ingest --env cluster --raw-dir <out>."""
+    from steam_rec.common.config import REPO_ROOT
+    from steam_rec.ingestion.fixture import make_fixture
+
+    p = Path(out) if Path(out).is_absolute() else REPO_ROOT / out
+    typer.echo(json.dumps(make_fixture(p, users, items, seed=seed)))
 
 
 @app.command("ingest-meta")
@@ -125,6 +138,10 @@ def run_cmd(
     bad = [s for s in names if s not in STAGES]
     if bad:
         raise typer.BadParameter(f"unknown stages {bad}")
+    if env == "cluster" and scale in ("dev", "full") and os.environ.get("STEAM_REC_ALLOW_CLUSTER_HEAVY") != "1":
+        # The Docker cluster on the laptop is sized for the fixture; real data needs a VPS (infra/.env.vps).
+        raise typer.BadParameter(f"--env cluster --scale {scale} is blocked: set STEAM_REC_ALLOW_CLUSTER_HEAVY=1 "
+                                 "on a VPS sized with infra/.env.vps (locally use --scale fixture)")
     if env == "local" and scale in ("dev", "full") and os.environ.get("STEAM_REC_ALLOW_LOCAL_HEAVY") != "1":
         # The 16 GB laptop froze on real-data Spark (2026-11-25): real-scale stages run on Colab only.
         raise typer.BadParameter(f"--env local --scale {scale} is blocked (laptop RAM); run it on Colab, "

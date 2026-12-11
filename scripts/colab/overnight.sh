@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# overnight.sh — v3 run on Colab, resumable state machine. Re-run it after any stop: finished phases are skipped
+# overnight.sh — v3 / v4 runs on Colab, resumable state machine. VER=v4 runs the v4 evaluation on the v3 lake. Re-run it after any stop: finished phases are skipped
 # (.local/v3/done/<phase>), finished trials/stages are skipped on the VM (stage markers + Drive checkpoints).
 #   scripts/colab/overnight.sh            run everything that is left
 #   PHASES="train gpu.ease" scripts/colab/overnight.sh   run only these phases
@@ -8,7 +8,11 @@
 # Colab rules (CLAUDE.md): foreground exec only, explicit --timeout, `< /dev/null`, one session name, stop at the end.
 set -uo pipefail
 REPO="$(git rev-parse --show-toplevel)"; cd "$REPO"; . ./.colab.conf
-ST=.local/v3; mkdir -p "$ST/done" .local/logs
+export VER=${VER:-v3}; ST=.local/$VER; mkdir -p "$ST/done" .local/logs
+if [[ $VER != v3 ]]; then  # v4: same run (Silver/Gold/models restored from Drive), own state, session and CU cap
+  [[ -f $ST/run_id ]] || cp .local/v3/run_id "$ST/run_id"; cp -n .local/v3/smoke_run_id "$ST/" 2>/dev/null
+  COLAB_SESS=steam-rec-$VER; CU_CAP=${V4_CU_CAP:-40}
+fi
 OVL=.local/logs/overnight.log; HO=.local/HANDOFF.md
 [[ -f $ST/run_id ]] || echo "$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short HEAD)-v3full" > "$ST/run_id"
 [[ -f $ST/smoke_run_id ]] || echo "$(date -u +%Y%m%dT%H%M%SZ)-$(git rev-parse --short HEAD)-v3smoke" > "$ST/smoke_run_id"
@@ -90,7 +94,7 @@ run_phase() {
   local name=$1 to=$2 rounds=$3; shift 3
   [[ -f $ST/done/$name ]] && { log "skip $name (done)"; return 0; }
   local envs=(--env "PHASE=$name"); for kv in "$@"; do envs+=(--env "$kv"); done
-  local lg=".local/logs/v3_${name}.log" fails=0 round=0
+  local lg=".local/logs/${VER}_${name}.log" fails=0 round=0
   while (( round < rounds )); do
     prepare || { fails=$((fails+1)); (( fails > 4 )) && { handoff "NEED_AGENT: cannot prepare VM for $name"; exit 4; }; sleep 60; continue; }
     round=$((round+1)); log "▶ $name round $round/$rounds (timeout ${to}s)"
@@ -143,12 +147,51 @@ finish_stream() {  # files for HF (scripts/demo/verify_stream.py, publish_stream
   sleep 5; vm_alive && handoff "⚠️ session still listed after stop" || handoff "🏁 stream export done, VM stopped: $D"
 }
 
+finish_v4() {  # report + metrics + validation hybrids, then stop the VM
+  local A="/content/work/lake/artifacts/$RID/v4"
+  mkdir -p reports/v4
+  c download -s "$COLAB_SESS" "$A/report/benchmark_v4.md" reports/benchmark_v4.md < /dev/null >> "$OVL" 2>&1
+  for f in report/metrics.json hybrid_val.json rescore.json inputs/meta.json weights/sasrec_B.json; do
+    c download -s "$COLAB_SESS" "$A/$f" "reports/v4/$(basename "$f")" < /dev/null >> "$OVL" 2>&1 || handoff "⚠️ download $f failed"
+  done
+  c stop -s "$COLAB_SESS" < /dev/null >> "$OVL" 2>&1
+  sleep 5; vm_alive && handoff "⚠️ session still listed after stop" || handoff "🏁 v4 done, VM stopped. Report: reports/benchmark_v4.md"
+}
+
+# trap: a run that ends on an error must not leave the VM burning CU. Kept: exit 0 (finish stops it), 3
+# (NEED_DRIVE_AUTH: the mount continues on this VM), and 4 when KEEP_VM_ON_FAIL=1 (an agent is watching and fixes
+# the code on the live VM; it must stop the VM itself).
+on_exit() {
+  local rc=$?
+  (( rc == 0 || rc == 3 )) && return
+  if [[ ${KEEP_VM_ON_FAIL:-0} == 1 && $rc == 4 ]]; then handoff "exit 4, KEEP_VM_ON_FAIL=1: VM $COLAB_SESS kept"; return; fi
+  if vm_alive; then handoff "exit $rc: stopping VM $COLAB_SESS"; c stop -s "$COLAB_SESS" < /dev/null >> "$OVL" 2>&1; fi
+}
+trap on_exit EXIT
+
+V4ALL="v4.dry v4.targets v4.rescore v4.fit.sasrec v4.fit.ease v4.fit.cb_ext v4.fit.two_tower_cold v4.fit.pop_recent_ext
+v4.fit.pop_recent v4.fit.ials v4.report"
+# v4.1 (V4SET=b): models and hybrids added after v4.0; report re-run over all candidates
+V4B="v4.dry2 v4.fit.two_tower v4.fit.cb_emb_ext v4.fit.two_tower_cold_fx v4.weights.sasrec v4.report2"
 ALL="data smoke gold train export gpu.pop_recent gpu.ease gpu.ials gpu.cb_emb gpu.sasrec gpu.two_tower refit
 eval.pop_recent eval.ease eval.ials eval.cb_emb eval.sasrec eval.two_tower evaluate report"
 declare -A FITS=([pop_recent]=10 [ease]=10 [ials]=4 [cb_emb]=10 [sasrec]=1 [two_tower]=1)
 handoff "overnight.sh start: run $RID (smoke $SRID), pid $$"
+[[ $VER == v4 ]] && ALL=$V4ALL
+[[ $VER == v4 && ${V4SET:-a} == b ]] && ALL=$V4B
 for ph in ${PHASES:-$ALL}; do
   case $ph in
+    v4.dry) run_phase "$ph" 3600 1 STAGES=v4-targets,v4-rescore,v4-fit,v4-report STEAM_REC_V4_DRY=1 \
+              MODELS=sasrec,cb_ext,two_tower_cold,pop_recent_ext,pop_recent SCALE=full RUN_ID="$RID" ;;
+    v4.dry2) run_phase "$ph" 3600 1 STAGES=v4-fit,v4-weights,v4-report STEAM_REC_V4_DRY=1 FORCE_STAGES=v4-report \
+              MODELS=two_tower,cb_emb_ext,two_tower_cold_fx WEIGHT_MODELS=sasrec SCALE=full RUN_ID="$RID" ;;
+    v4.weights.*) m=${ph#v4.weights.}; run_phase "$ph" 3600 1 STAGES=v4-weights WEIGHT_MODELS="$m" \
+              STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" ;;
+    v4.report2) run_phase "$ph" 3600 1 STAGES=v4-report FORCE_STAGES=v4-report STEAM_REC_V4_DRY=0 SCALE=full \
+              RUN_ID="$RID" && finish_v4 ;;
+    v4.targets|v4.rescore) run_phase "$ph" 3600 1 STAGES="v4-${ph#v4.}" STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" ;;
+    v4.fit.*) m=${ph#v4.fit.}; run_phase "$ph" 5400 1 STAGES=v4-fit MODELS="$m" STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" ;;
+    v4.report) run_phase "$ph" 3600 1 STAGES=v4-report STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" && finish_v4 ;;
     data)   run_phase data 2400 1 STAGES=ingest,game-meta SCALE=full ;;
     smoke)  run_phase smoke 3000 3 STAGES=silver,gold,train,export-inputs,train-gpu,evaluate-v3,refit,report-v3 \
               SCALE=smoke RUN_ID="$SRID" ;;

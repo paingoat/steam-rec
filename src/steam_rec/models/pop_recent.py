@@ -19,3 +19,19 @@ def scores(fd: FitData, days: int) -> np.ndarray:
 def fit(fd: FitData, params: dict, hooks=None):
     s = scores(fd, int(params["days"]))
     return lambda users: np.broadcast_to(s, (len(users), fd.n_items))
+
+
+def scores_ext(daily, cutoff_day: int, days: int, n_ext: int) -> np.ndarray:
+    """v4: same rule over the extended item space from daily positive counts of ALL users (item_idx, day, n),
+    restricted to days before the cut-off (so cold items that became popular recently are ranked too)."""
+    d = daily[daily["day"] < cutoff_day]
+    it, n = d["item_idx"].to_numpy(), d["n"].to_numpy(np.float64)
+    recent = d["day"].to_numpy() >= cutoff_day - int(days)
+    rec = np.bincount(it[recent], weights=n[recent], minlength=n_ext)
+    allt = np.bincount(it, weights=n, minlength=n_ext)
+    return (rec + 0.5 * allt / max(1.0, allt.max())).astype(np.float32)
+
+
+def fit_ext(fd: FitData, params: dict, hooks: dict):
+    s = scores_ext(hooks["daily"], fd.cutoff_day, int(params["days"]), int(hooks["n_ext"]))
+    return lambda users: np.broadcast_to(s, (len(users), len(s)))

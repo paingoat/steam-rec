@@ -1,0 +1,69 @@
+# Tóm tắt v4 / v4.1: đánh giá warm, full, cold và hybrid cho production
+
+Run `20261207T160150Z-1aed5df-v3full`, 100k user test. Chỉ số là ndcg@20 kèm CI 95% (bootstrap 1000 lần theo user).
+
+Tổng CU: v4.0 tốn 15,2, v4.1 tốn 4,6, tổng **19,8 CU**. Chi tiết: `reports/benchmark_v4.md`, `docs/runlog-v4.md`.
+
+## Kết luận
+
+1. **Đưa game lạnh vào đánh giá thì mọi model CF giảm khoảng 15%.** Ví dụ SASRec giảm từ 0,098 (warm) xuống 0,083 (full).
+   - 16% target test là game mới phát hành.
+   - CF không gợi ý được các game này vì chúng chưa có trong index.
+2. **Model content không giải được bài toán game lạnh.**
+   - Đã thử 5 model content: TF-IDF, MiniLM kNN, và ba biến thể Two-Tower.
+   - Model tốt nhất trong số đó chỉ đạt cold 0,012.
+   - Trong khi đó, chỉ đếm "game mới đang hot" (popularity 30 ngày) đã đạt **0,347**. Game lạnh mà user chơi gần như toàn là game mới
+     phát hành đang nổi.
+3. **Hệ warm tốt nhất là H1: SASRec + 0,25·EASE trộn bằng RRF.**
+   - Hệ này hơn SASRec một chút nhưng có ý nghĩa thống kê ở mọi view.
+   - Bước chọn trên val, với cả 185 cấu hình, vẫn ra H1. Các biến thể mới chỉ hoà với H1.
+
+## Các hệ chính (test, protocol B: refit train+val)
+
+| Hệ | warm | full | cold | Δ full so với SASRec |
+|---|---|---|---|---|
+| SASRec | 0,0978 | 0,0833 | 0 | — |
+| **H1 = SASRec + 0,25·EASE (RRF)** | **0,1004** | 0,0855 | 0 | +0,0022 [+0,0017; +0,0028] |
+| H1 + 1 slot "game mới đang hot" | 0,0986 | **0,0943** | 0,064 | **+0,0110 [+0,0104; +0,0117]** |
+| Popularity game mới (đơn lẻ) | 0,0331 | 0,0842 | **0,347** | +0,0009 (không ý nghĩa) |
+| Two-Tower (content cho game lạnh) | 0,0662 | 0,0574 | 0,006 | −0,026 |
+| CB MiniLM kNN (`cb_emb_ext`) | 0,0122 | 0,0123 | 0,011 | −0,071 |
+
+## Quyết định cần chủ dự án chốt
+
+Câu hỏi là **có thêm 1 slot "game mới đang hot" vào cuối top-20 hay không**.
+
+Lợi và hại:
+- **Lợi:** trên test, full tăng +0,011, tức +13% so với SASRec. Game mới bắt đầu được gợi ý (cold 0 → 0,064).
+- **Hại:** warm giảm 1,8% so với H1, nhưng vẫn cao hơn SASRec.
+
+Điều chưa chắc chắn: **val không xác nhận được** lợi ích này (val −0,0003). Lý do:
+- Ở val, game mới đã nằm trong index CF (949 trong index so với 464 lạnh), nên SASRec tự gợi ý được.
+- Ở test thì ngược lại (281 so với 1.199), vì index đóng băng 2 tháng.
+
+Vì vậy lợi ích **phụ thuộc vào chu kỳ retrain**:
+
+| Phương án | Khi nào hợp |
+|---|---|
+| **A. Chỉ H1** | Retrain CF thường xuyên (≤ 1–2 tuần), game mới vào index nhanh |
+| **B. H1 + 1 slot `new_hot`** (đếm popularity hằng ngày, rất rẻ) | Index CF cập nhật chậm (hằng tháng), như kịch bản test |
+| **C. B có cờ bật/tắt + A/B test** (đề xuất) | Chưa biết chu kỳ retrain. Có thể chạy offline trước bằng "val rolling": refit tới t_val, chấm ngay cửa sổ sau |
+
+**Đề xuất của tôi: C.**
+- Mặc định là H1, vì đây là hệ được chọn đúng quy tắc đã chốt trước.
+- Slot `new_hot` (1 slot, game phát hành ≤ 30 ngày) để sau cờ.
+- Bật slot nếu chu kỳ retrain dài hơn khoảng 2 tuần.
+
+## Hạn chế
+
+- **Biến thể thiết kế sau khi xem test:** H5, H6 (`new_hot`) và β > 1 được thêm sau khi đã thấy kết quả test của v4.0. Bước
+  chọn vẫn chỉ dùng val.
+- **CF ở protocol B vẫn dùng index cũ** (cùng index với v3, để so sánh được).
+- **Không xét user hoàn toàn mới.** Phần này đã có `Demo.for_new_user` lo.
+- **Không chạy lại Spark ALS / CB / popularity** vì chúng chỉ chấm được game warm, và số đó đã có trong v3.
+
+## Kèm theo
+
+- Weight SASRec (protocol B, 6 epoch) ở `v4/weights/sasrec_B.pt` trên Drive (tài khoản quan), SHA-256 ghi trong
+  `reports/v4/sasrec_B.json`. Refit lại cho đúng số đã báo cáo.
+- Weight Two-Tower: `v4/weights/two_tower_{A,B}.pt` và `two_tower_cold_fx_{A,B}.pt`.

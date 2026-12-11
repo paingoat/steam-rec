@@ -209,6 +209,41 @@ def main():
             print(json.dumps({"bundle_dir": str(export_dir), "parts": len(man["parts"]),
                               "tar_mb": round(man["tar_size"] / 1e6, 1)}))
             continue
+        if stage.startswith("v4-"):
+            # v4 evaluation (warm / full / cold, CIs, hybrids) on the lake of the v3 run (src/steam_rec/pipelines/eval_v4.py)
+            import importlib
+            import traceback
+            from functools import partial
+
+            from steam_rec.pipelines import eval_v4 as v4
+
+            v4 = importlib.reload(v4)   # the kernel outlives execs: re-read STEAM_REC_V4_DRY, drop cached data
+            ctx = _ctx("colab", SCALE, RUN_ID)
+            name = stage.replace("v4", v4.NS, 1)
+            force = stage in os.environ.get("FORCE_STAGES", "").split(",")   # re-run despite the stage marker
+            if stage in ("v4-fit", "v4-weights"):
+                if stage == "v4-fit":
+                    fn, models = v4.run_v4_fit, os.environ.get("MODELS") or ",".join(v4.V4_MODELS)
+                else:   # weights kept for serving: SASRec refit B (WEIGHT_MODELS, default sasrec)
+                    fn, models = v4.run_v4_weights, os.environ.get("WEIGHT_MODELS") or "sasrec"
+                for m in [x for x in models.split(",") if x]:
+                    try:
+                        res = run_stage(ctx, f"{name}.{m}", partial(fn, model=m), force=force)
+                        print(json.dumps({"stage": stage, "model": m, "status": "done",
+                                          "metrics": res.get("metrics")}, default=str))
+                    except Exception as e:  # noqa: BLE001 - next model; recorded and reported
+                        failed.append(f"{stage}.{m}")
+                        ctx.put_json(ctx.art(v4.NS, "failed", f"{stage}.{m}.json"),
+                                     {"error": f"{type(e).__name__}: {e}", "traceback": traceback.format_exc()[-6000:]})
+                        print(json.dumps({"stage": stage, "model": m, "status": "failed", "error": str(e)[:500]}))
+                    checkpoint(RUN_ID)
+                continue
+            fn = {"v4-targets": v4.run_v4_targets, "v4-rescore": v4.run_v4_rescore, "v4-report": v4.run_v4_report}[stage]
+            res = run_stage(ctx, name, fn, force=force)
+            checkpoint(RUN_ID)
+            print(json.dumps({"stage": stage, "run_id": RUN_ID, "status": "done", "metrics": res.get("metrics")},
+                             default=str))
+            continue
         if stage in GPU_STAGES or stage == "report-v3":
             import traceback
             from functools import partial

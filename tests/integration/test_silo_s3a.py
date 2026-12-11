@@ -1,4 +1,4 @@
-"""Needs SILO running (docker compose -f infra/silo/docker-compose.yml up -d). Run: pytest -m integration"""
+"""Needs SILO running (scripts/infra/up.sh). Run: pytest -m integration"""
 
 import pytest
 

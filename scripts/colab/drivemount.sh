@@ -5,6 +5,7 @@
 #   scripts/colab/drivemount.sh start | enter | status
 set -uo pipefail
 REPO="$(git rev-parse --show-toplevel)"; . "$REPO/.colab.conf"
+[[ ${VER:-v3} != v3 ]] && COLAB_SESS=steam-rec-$VER   # same session name as overnight.sh (VER=v4)
 D="$REPO/.local"; FIFO="$D/drivemount.fifo"; mkdir -p "$D/logs"; LOG="$D/logs/drivemount.log"
 case "${1:-}" in
   start)

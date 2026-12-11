@@ -36,6 +36,10 @@ class SparkCfg(BaseModel):
     local_dir: str = "data/spark-tmp"
     checkpoint_dir: str = "data/spark-checkpoint"
     hadoop_aws_version: str = "3.4.1"
+    # Spark standalone (env "cluster") only; None/empty = not set, so local[*] runs (local, colab) are unchanged.
+    executor_memory: str | None = None
+    executor_cores: int | None = None
+    extra: dict[str, str] = Field(default_factory=dict)
 
 
 class ScaleCfg(BaseModel):
@@ -64,7 +68,7 @@ class GoldCfg(BaseModel):
 
 
 class Config(BaseModel):
-    execution: Literal["local", "colab"] = "local"
+    execution: Literal["local", "colab", "cluster"] = "local"
     dataset: DatasetCfg
     storage: StorageCfg = StorageCfg()
     spark: SparkCfg = SparkCfg()
@@ -79,8 +83,14 @@ class Config(BaseModel):
         return hashlib.sha256(payload).hexdigest()[:8]
 
     def resolve_path(self, p: str) -> Path:
+        """Repo-relative paths become absolute. Not for URIs (s3a://...): check is_uri() first."""
         path = Path(p)
         return path if path.is_absolute() else REPO_ROOT / path
+
+
+def is_uri(p: str) -> bool:
+    """True for scheme-qualified locations (s3a://, hdfs://, file://) that must not be mkdir'ed locally."""
+    return "://" in p
 
 
 def deep_merge(a: dict, b: dict) -> dict:

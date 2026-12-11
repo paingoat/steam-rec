@@ -40,4 +40,6 @@ def train_loop(model, step_epoch, make_scorer, params: dict, hooks: dict, name: 
         model.load_state_dict(best_state)
     model.eval()
     hooks["extra"] = {"epochs": best_ep or len(hist), "history": hist}
+    if hooks.get("save_state"):   # v4: weights kept for serving (CPU copy; the caller saves and drops it)
+        hooks["extra"]["state_dict"] = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
     return make_scorer()
