@@ -4,10 +4,11 @@
 
 data/replay/
   replay_test.parquet    review giai đoạn test (>= 2022-11-01), để producer phát lại
-  topk_stream.parquet    top-20 tính sẵn cho 100k user (sasrec, ease, pop_recent, als)
-  catalog.parquet        app_id -> tên game, tags, giá...
+  topk_stream.parquet    top-20 tính sẵn cho 100k user của 5 hệ v4.1 (h1, h1_new_hot, sasrec, ease, pop_recent_ext)
+  catalog.parquet        app_id -> tên game, tags, giá, indexed (False = game lạnh ngoài index CF)
   *_manifest.json        SHA-256, số dòng, hit-rate tham chiếu (stream_manifest.json["reference_hit_rate"])
 Chạy lại là an toàn: file đã có và đúng SHA thì không tải lại.
+Demo / web (steam_rec.serving.demo.Demo) cũng đọc topk_stream.parquet + catalog.parquet ở đây (hệ mặc định h1).
 """
 
 from __future__ import annotations

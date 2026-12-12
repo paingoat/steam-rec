@@ -1,7 +1,7 @@
 [project]
 name = "steam-rec"
 version = "0.1.0"
-description = "Batch-first Steam game recommendation MVP (Kaggle -> SILO lake -> Spark ALS / TF-IDF)"
+description = "Batch-first Steam game recommendation (Kaggle -> SILO lake -> Spark ELT -> SASRec + EASE hybrid H1, Kafka replay)"
 requires-python = ">=3.13,<3.14"
 dependencies = [
   "pyspark==4.0.5",
