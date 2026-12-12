@@ -1,27 +1,24 @@
-# Nhánh streaming (Kafka): bàn giao
+# Streaming (Kafka): đặc tả, dữ liệu và đáp án
 
-> **Người làm nhánh `stream/kafka` và agent của họ: đọc hết file này trước khi viết code.**
-> Hạn: **13/12/2026**, mở PR vào **`main`**. Đồ án nộp 14/12.
-> Cập nhật 08/12/2026: dữ liệu v3 đã có đủ trên HF, không cần Drive, Colab hay token.
-> **Cập nhật 11/12/2026 (v4.1):** streaming đã merge vào `main` (PR #8). Top-K trên HF đã đổi sang **5 hệ của v4.1**
-> (`sasrec`, `ease`, `pop_recent_ext`, `h1`, `h1_new_hot`) trên 100k user mới, có cả game lạnh. Đáp án hit-rate ở mục 4
-> đã đổi theo, và đã kiểm khớp tuyệt đối bằng toàn bộ stack (producer → `stream_job --once` → `check_reference.py`).
-> Chạy lại `fetch_stream.py` trước khi demo. Số của bản v3 cũ còn trong `docs/streaming-report.md`.
+> **Trạng thái (12/12/2026):** đã xong và đã merge vào `main` (PR #8 Kafka + Spark Structured Streaming, PR #9 dữ liệu
+> v4.1, PR #10 chạy end-to-end). Top-K trên HF là **5 hệ của v4.1** (`sasrec`, `ease`, `pop_recent_ext`, `h1`,
+> `h1_new_hot`) trên 100k user, có cả game lạnh. Chạy toàn bộ stack (producer → `stream_job --once` →
+> `check_reference.py`) ngày 11/12 khớp tuyệt đối đáp án ở mục 4 cho cả 5 hệ và mọi tuần.
+> Cách chạy: [`streaming/README.md`](../streaming/README.md). Kiến trúc và benchmark:
+> [`streaming-report.md`](streaming-report.md). Sửa code streaming thì đọc hết file này trước.
 
-## 0. Tóm tắt cho agent
+## 0. Tóm tắt
 
 | Mục | Giá trị |
 |---|---|
-| Việc phải làm | Kafka (KRaft) + producer phát lại review + Spark Structured Streaming tính game hot, hit-rate theo mô hình, tốc độ/độ trễ + hiển thị + benchmark |
-| Thư mục được viết | `streaming/`, `infra/stream/`, `web/` (chỉ thêm adapter/endpoint), `tests/` (test của streaming), `pyproject.toml` (chỉ thêm dependency group `stream`) |
+| Thành phần | Kafka (KRaft) + producer phát lại review + Spark Structured Streaming tính game hot, hit-rate theo hệ, throughput/latency + dashboard Streamlit + benchmark |
+| Thư mục | `streaming/`, `infra/stream/`, `tests/stream/`; dependency group `stream` trong `pyproject.toml` |
 | **Hạ tầng Docker** | Theo **[`docs/infra-contract.md`](infra-contract.md)**: network ngoài `steam-rec-net`, project `steam-rec-stream`, service `kafka` (`kafka:9092` trong network, `127.0.0.1:9094` từ host) và `kafka-ui` (host 8090). Chạy `scripts/infra/net.sh` trước `docker compose up` |
-| **Cấm sửa** | `src/steam_rec/`, `configs/`, `scripts/colab/`, `scripts/demo/` (thiếu API thì đề xuất cho chủ dự án) |
-| Lấy dữ liệu | `uv run --with huggingface_hub python scripts/demo/fetch_stream.py` → `data/replay/` (23 MB, kiểm tra SHA-256) |
-| Tiêu chí đúng | Phát lại **toàn bộ** replay thì hit-rate mỗi mô hình phải **bằng đúng** số trong mục 4 |
-| Không dùng | `topk/` trong bundle demo (`fetch_bundle.py`): hit-rate luôn bằng 0, xem mục 6 |
-| Kiểm tra trước PR | `uv run ruff check` và `uv run pytest -q` (CI chạy đúng hai lệnh này) |
-
-Trạng thái: mục 5 đã làm xong (PR #8, kiểm khớp tuyệt đối với đáp án v3). Từ 11/12, dữ liệu và đáp án là của v4.1.
+| **Không sửa từ code streaming** | `src/steam_rec/`, `configs/`, `scripts/colab/`, `scripts/demo/` (thiếu API thì đề xuất cho chủ dự án) |
+| Lấy dữ liệu | `uv run --with huggingface_hub python scripts/demo/fetch_stream.py` → `data/replay/` (~28 MB, kiểm tra SHA-256) |
+| Tiêu chí đúng | Phát lại **toàn bộ** replay thì hit-rate mỗi hệ phải **bằng đúng** số trong mục 4 (`streaming.check_reference`) |
+| Không dùng | `topk/` trong bundle demo v2 (`fetch_bundle.py`): hit-rate luôn bằng 0, xem mục 6 |
+| CI | `uv run ruff check` và `uv run pytest -q` |
 
 ## 1. Mục tiêu
 
@@ -162,29 +159,30 @@ Nhận xét để đưa vào báo cáo:
   review.
 - Tuần 21/11 (Steam Autumn Sale): lượng review gấp khoảng 4 lần. SASRec tăng (0.184), EASE giảm (0.108).
 
-Tự kiểm tra: viết `streaming/check_reference.py` đọc kết quả của stream job, so với
+Tự kiểm tra: `streaming/check_reference.py` đọc kết quả của stream job, so với
 `stream_manifest.json["reference_hit_rate"]["models"][m]["hits"]` và `["covered_positive_rows"]`. Kết quả phải khớp
 **tuyệt đối** khi phát lại hết replay một lần. Nếu lệch: đã đếm trùng (checkpoint sai) hoặc mất sự kiện.
 
-## 5. Việc cần làm
+## 5. Thành phần đã có
 
-| # | Việc | Xong khi |
+| Thành phần | File | Ghi chú |
 |---|---|---|
-| 1 | `infra/stream/docker-compose.yml` **theo `docs/infra-contract.md`**: `name: steam-rec-stream`, network ngoài `steam-rec-net`, service `kafka` (image `apache/kafka`, KRaft 1 node, không Zookeeper; listener `PLAINTEXT` `kafka:9092` + `EXTERNAL` `127.0.0.1:9094`) + `kafka-ui` (`provectuslabs/kafka-ui` hoặc tương đương, host 8090). `container_name` tiền tố `steam-rec-`. `mem_limit` = `memswap_limit` (Kafka heap ~512 MB trong container ~1g). Env trong `infra/stream/.env` (gitignored) + `.env.example` | `scripts/infra/net.sh && docker compose -f infra/stream/docker-compose.yml up -d` chạy được, mở được Kafka UI ở `127.0.0.1:8090` |
-| 2 | `streaming/producer.py`: đọc `replay_test.parquet` theo thứ tự `date`, gửi từng dòng (JSON, mục 7) vào topic `steam.reviews` (3 partition, key = `user_id`). Tham số `--rate` (sự kiện/giây), `--limit`, `--start-date`. `date` chỉ có ngày nên `--rate` quyết định tốc độ phát | Thấy message trên Kafka UI, đúng số lượng |
-| 3 | `streaming/stream_job.py`: Spark Structured Streaming đọc topic → (1) game hot theo cửa sổ trượt trên event time `date`, (2) hit-rate theo `model` × tuần (join stream với bảng tĩnh `topk_stream.parquet`), (3) throughput và độ trễ (`processed_at - sent_at`, p50/p95) → ghi Parquet vào `data/stream/<query>/` (hoặc Postgres). **Mỗi query có `checkpointLocation` riêng** | Tắt job giữa chừng rồi bật lại: không mất, không trùng. Phát lại hết replay thì `check_reference.py` khớp mục 4 |
-| 4 | Hiển thị: mục "Đang hot" + biểu đồ hit-rate các mô hình theo tuần, trên web (endpoint trong `web/backend`) **hoặc** dashboard Streamlit (`streaming/dashboard.py`). Tên game lấy từ `catalog.parquet` | Demo được trực tiếp khi producer đang chạy |
-| 5 | Benchmark `--rate` 100 / 1.000 / 5.000: throughput thực, p50/p95 độ trễ, CPU/RAM. Viết phần báo cáo (`docs/streaming-report.md`) + 3–4 slide (kiến trúc, schema, số đo, bảng hit-rate online so với Recall@20 offline) | Có bảng số liệu + ảnh |
-| 6 | `streaming/README.md`: cách chạy từ đầu (compose → producer → job → dashboard), cách dọn checkpoint | Người khác chạy lại được |
-
-Thứ tự gợi ý: 1 → 2 → 3 (làm game hot trước, rồi hit-rate) → `check_reference.py` → 4 → 5 → 6.
+| Kafka KRaft + Kafka UI | `infra/stream/docker-compose.yml` | theo `docs/infra-contract.md`; topic `steam.reviews` 3 partition do `kafka-init` tạo; Kafka UI ở `127.0.0.1:8090` |
+| Producer | `streaming/producer.py` | đọc `replay_test.parquet` theo `date`, message JSON (mục 7), key `user_id`; `--rate`, `--limit`, `--start-date` |
+| Stream job | `streaming/stream_job.py` | Spark Structured Streaming, `foreachBatch`, checkpoint riêng; ghi `data/stream/{hot,hitrate,metrics}/` |
+| Kiểm tra đáp án | `streaming/check_reference.py` | so với `stream_manifest.json["reference_hit_rate"]`, exit 1 nếu lệch |
+| Dashboard | `streaming/dashboard.py` | Streamlit: game hot, hit-rate theo tuần của từng hệ, throughput/latency |
+| Benchmark | `streaming/benchmark.py` | topic riêng `steam.bench`; kết quả ở `docs/streaming-report.md` mục 3 |
+| Hướng dẫn chạy | `streaming/README.md` | chạy từ đầu, demo live, benchmark, dọn checkpoint |
 
 ## 6. Vì sao không dùng `topk/` của bundle demo
 
-`scripts/demo/fetch_bundle.py` tải bundle của web demo (run v2). `topk/` trong đó được tính bằng cách che **mọi** game
+`scripts/demo/fetch_bundle.py` tải bundle v2 (`data/lake/`). `topk/` trong đó được tính bằng cách che **mọi** game
 user đã review, **kể cả** review trong giai đoạn test. Vì vậy game user review trên luồng không bao giờ có trong
-top-20 của họ. Đã kiểm tra: 0 hit trên 199.229 review tích cực, cho mọi mô hình. Bundle đó chỉ dành cho web demo.
-Streaming **chỉ** dùng `data/replay/`.
+top-20 của họ. Đã kiểm tra: 0 hit trên 199.229 review tích cực, cho mọi mô hình. Streaming **chỉ** dùng `data/replay/`.
+
+Từ v4.1 (PR #11), web và `steam-rec demo` cũng lấy list cá nhân từ `data/replay/` (mặc định `h1`). Bundle v2 chỉ còn
+dùng cho cold-start theo tag, game tương tự và fallback popularity; `topk/` v2 chỉ còn ở CLI (`--model als|cb|popularity`).
 
 ## 7. Message Kafka
 
