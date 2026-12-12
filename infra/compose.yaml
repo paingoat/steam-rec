@@ -193,7 +193,7 @@ services:
       retries: 12
     restart: unless-stopped
 
-  # ---------------------------------------------------------------- web: demo (reads data/lake, no Spark)
+  # ------------------------------------ web: demo (reads data/lake + data/replay, no Spark; see docs/web-demo.md)
   web-backend:
     image: steam-rec/web-backend:local
     build:
@@ -204,7 +204,8 @@ services:
     container_name: steam-rec-web-backend
     environment:
       STEAM_REC_CORS: http://localhost:3000,http://127.0.0.1:3000
-    volumes: [../data/lake:/opt/steam-rec/data/lake:ro]
+    # data/lake: v2 bundle (catalog, CB cold-start, popularity); data/replay: v4.1 top-20 (h1 default), fetch_stream.py
+    volumes: [../data/lake:/opt/steam-rec/data/lake:ro, ../data/replay:/opt/steam-rec/data/replay:ro]
     # also publishes web-frontend's 3000: the frontend shares this network namespace (see below)
     ports: ["127.0.0.1:8000:8000", "127.0.0.1:3000:3000"]
     mem_limit: ${WEB_BACKEND_MEM_LIMIT:?}

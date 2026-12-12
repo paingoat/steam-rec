@@ -1,13 +1,15 @@
 # steam-rec web demo
 
 Next.js frontend (`web/frontend`) + FastAPI backend (`web/backend`) around `steam_rec.serving.demo.Demo`.
-Read `docs/web-demo.md` first. Details: `web/frontend/README.md`, `web/backend/README.md`.
+Personal lists are the precomputed top-20 of the 5 v4.1 systems (default **H1 = SASRec + 0.25·EASE**); similar games
+and browse-by-tags use the content-based tag model of the v2 bundle. Read `docs/web-demo.md` first. Details: `web/frontend/README.md`, `web/backend/README.md`.
 
 ## Run
 
 ```bash
-# once, from the repo root: download the demo bundle into data/lake (not in git)
-uv run --with huggingface_hub python scripts/demo/fetch_bundle.py
+# once, from the repo root: download the demo data (not in git)
+uv run --with huggingface_hub python scripts/demo/fetch_bundle.py   # v2 bundle -> data/lake (catalog, CB tags, popularity)
+uv run --with huggingface_hub python scripts/demo/fetch_stream.py   # v4.1 top-20 -> data/replay (personal lists)
 
 # terminal 1: backend  -> http://localhost:8000/docs
 uv run --group web uvicorn main:app --app-dir web/backend --port 8000  # Windows: .\web\backend\run.ps1

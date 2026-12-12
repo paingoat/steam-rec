@@ -26,7 +26,7 @@ dùng chung với nhánh streaming (Kafka) nằm ở [`docs/infra-contract.md`](
 | (mặc định) | `silo`, `silo-init` (tạo 2 bucket rồi ngủ, khoảng 2 MB) | 512m + 32m | console 127.0.0.1:9001 |
 | `spark` | `spark-master`, `spark-worker-1`, `spark-worker-2` (mỗi worker 1 core) | 320m + 2 × 1280m | master 127.0.0.1:8080, worker :8081 / :8082 |
 | `airflow` | `airflow-db` (Postgres), `airflow` (api-server, scheduler, dag-processor, triggerer và driver Spark). Kéo theo cả `spark` | 192m + 2048m | Airflow 127.0.0.1:8088, driver :4040 |
-| `web` | `web-backend` (FastAPI, đọc `data/lake`, env `demo`), `web-frontend` (Next.js) | 2048m + 384m | 127.0.0.1:3000, API :8000 |
+| `web` | `web-backend` (FastAPI, đọc `data/lake` + `data/replay`, env `demo`), `web-frontend` (Next.js) | 2048m + 384m | 127.0.0.1:3000, API :8000 |
 | `client` | `spark-client`: driver một lần, chạy qua `scripts/infra/run.sh` | 1152m | driver 127.0.0.1:4041 |
 
 Ba image tự build:
@@ -54,7 +54,7 @@ scripts/infra/up.sh --build airflow         # thêm Airflow (đã gồm SILO + S
 #   DAG steam_rec_pipeline -> Trigger (scale=fixture). Trigger lại với cùng run_id: các stage đã xong được bỏ qua
 
 scripts/infra/down.sh                       # dừng hết. Giữ data/silo và volume Airflow
-scripts/infra/up.sh --build web             # web demo riêng (cần bundle demo trong data/lake, xem docs/web-demo.md)
+scripts/infra/up.sh --build web             # web demo riêng (cần data/lake + data/replay, xem docs/web-demo.md)
 ```
 
 ### RAM: không bật mọi profile cùng lúc
@@ -87,7 +87,7 @@ scripts/infra/up.sh --build web             # web demo riêng (cần bundle demo
   | `spark-client` (driver) | 951 MiB | 1152m |
   | `spark-master` | 220 MiB | 320m |
   | `silo` | 322 MiB | 512m |
-  | `web-backend` | 1737 MiB (ổn định 1,52 GiB: Demo nạp 180k user, 30k game vào RAM) | 2048m. Bản 768m bị OOM-kill lúc khởi động |
+  | `web-backend` | v4.1: 823 MiB (top-20 v4.1 của 100k user + catalog 46k game; top-K v2 chỉ nạp khi cần). Bản v2 cũ: 1737 MiB, ổn định 1,52 GiB | 2048m. Bản 768m bị OOM-kill lúc khởi động (v2) |
   | `web-frontend` | 83 MiB | 384m |
 
   Test `tests/unit/test_infra_sizes.py` kiểm tra các ràng buộc này cho cả `.env.local` lẫn `.env.vps`.

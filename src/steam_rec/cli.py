@@ -156,7 +156,8 @@ def run_cmd(
 def demo_cmd(
     user_id: int = typer.Option(None, "--user-id"),
     tags: str = typer.Option(None, "--tags", help="cold-start: comma-separated tags, e.g. 'RPG,Indie'"),
-    model: str = typer.Option("als", "--model", help="als | cb | popularity"),
+    model: str = typer.Option(None, "--model", help="v4.1 (data/replay, default h1): h1 | h1_new_hot | sasrec | ease"
+                              " | pop_recent_ext; v2 legacy: als | cb | popularity"),
     exclude: str = typer.Option(None, "--exclude", help="comma-separated app_ids the user already reviewed"),
     k: int = typer.Option(10, "-k"),
     run_id: str = typer.Option(None, "--run-id"),
@@ -172,6 +173,8 @@ def demo_cmd(
     if user_id is None and not tags:
         raise typer.BadParameter("give --user-id or --tags")
     excl = [int(a) for a in exclude.split(",") if a.strip()] if exclude else None
+    if model and model not in d.models + d.legacy_models:
+        raise typer.BadParameter(f"--model {model}: available {', '.join(d.models + d.legacy_models)}")
     res = d.for_user(user_id, model, excl) if user_id is not None else d.for_new_user(tags.split(","))
     typer.echo(json.dumps(res, default=str, ensure_ascii=False, indent=2) if as_json else pretty(res))
 

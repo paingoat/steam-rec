@@ -8,7 +8,13 @@ import type { Model } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Discovery Feed" };
 
-const MODEL_TAB: Record<Model, string> = { als: "ALS", cb: "Content-based", popularity: "Popularity" };
+const MODEL_TAB: Record<Model, string> = {
+  h1: "H1 (default)",
+  h1_new_hot: "H1 + new-hot",
+  sasrec: "SASRec",
+  ease: "EASE",
+  pop_recent_ext: "Popular 30 days",
+};
 
 // Tính năng [1]: top-K game precomputed cho user đang đăng nhập
 export default async function DiscoverPage({ searchParams }: PageProps<"/discover">) {
@@ -27,7 +33,7 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
             <span className="font-mono">{userId}</span>&apos;s Discovery Feed
           </h1>
           <p className="mt-1 text-[13px] text-muted">
-            Recommendations just for you, based on the games you have reviewed.
+            Recommendations just for you, based on the games you have reviewed (top-20 precomputed on 2022-11-01).
           </p>
         </div>
 
