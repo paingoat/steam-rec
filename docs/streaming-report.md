@@ -1,7 +1,8 @@
 # Báo cáo nhánh streaming (Kafka + Spark Structured Streaming)
 
 Đặc tả và dữ liệu: [`streaming-kafka.md`](streaming-kafka.md). Cách chạy: [`streaming/README.md`](../streaming/README.md).
-Số đo dưới đây lấy ngày 10/12/2026 trên laptop Windows 11 (Docker Desktop, 12 luồng, 8 GB RAM cho Docker).
+Dữ liệu hiện hành là top-20 của 5 hệ v4.1 (mục 2). Benchmark (mục 3) và ảnh dashboard đo ngày 10/12/2026 với bộ v3
+(4 mô hình) trên laptop Windows 11 (Docker Desktop, 12 luồng, 8 GB RAM cho Docker).
 
 ## 1. Kiến trúc
 
@@ -35,58 +36,63 @@ data/replay/replay_test.parquet ──► producer.py ──► Kafka topic stea
 
 **Exactly-once:** checkpoint của Spark lưu offset Kafka của từng batch. Batch bị chạy lại sau khi crash sẽ ghi đè đúng
 thư mục `batch_id` của nó (mode `overwrite`) thay vì ghi thêm, nên cộng các bảng không bao giờ đếm trùng. Hit-rate
-join luồng với bảng tĩnh `(user_id, model) → mảng top-20` (400.000 dòng, cache trong RAM) rồi `array_contains`.
+join luồng với bảng tĩnh `(user_id, model) → mảng top-20` (500.000 dòng với v4.1, 400.000 với v3; cache trong RAM)
+rồi `array_contains`.
 
-## 2. Đúng: hit-rate khớp đáp án
+## 2. Đúng: hit-rate khớp đáp án (v4.1)
 
-Phát lại toàn bộ replay một lần, `check_reference.py` in `OK: exact match` cho cả 4 mô hình **và** từng tuần, trong
-cả ba kịch bản:
+Top-20 của 5 hệ v4.1, 100k user (view `full` của benchmark v4), chụp ngày 01/11/2022. Đáp án
+(`docs/streaming-kafka.md`, mục 4) do `scripts/demo/verify_stream.py` tính trên file replay.
 
-1. Phát hết vào topic rồi chạy job `--once` (46 batch).
-2. **Kill job giữa chừng** (`docker kill` lúc đang ở batch 13), rồi chạy lại: job resume từ batch 13, không mất, không trùng.
-3. **Live:** job chạy liên tục trong khi producer phát 5.000 review/s.
+**Chạy lại toàn bộ stack ngày 11/12/2026** (Ubuntu 26.04, Docker native, không bật `kafka-ui`, driver 1,5 GB vì máy
+còn khoảng 5 GB RAM trống):
+- producer `--rate 0` phát 2.284.830 review trong 19,8 s (115.671/s, 0 lỗi);
+- `stream_job --once` xử lý hết trong 46 batch (khoảng 77.000–87.000 review/s mỗi batch, nhanh hơn Docker Desktop vì
+  bind mount native);
+- `check_reference.py` in **`OK: exact match with reference_hit_rate (all models, all weeks)`** cho cả 5 hệ.
+
+| Hệ | Sự kiện được tính | Hit | trong đó game lạnh | Hit-rate online | ndcg@20 full offline (test B) |
+|---|---|---|---|---|---|
+| SASRec | 153.695 | 25.182 | 0 | 0.1638 | 0.0833 |
+| EASE | 153.695 | 19.507 | 0 | 0.1269 | 0.0601 |
+| **H1** (SASRec + 0,25·EASE, mặc định) | 153.695 | 26.001 | 0 | **0.1692** | 0.0855 |
+| pop_recent_ext | 153.695 | 17.903 | 8.253 | 0.1165 | 0.0842 |
+| **H1 + slot game mới** (`h1_new_hot`) | 153.695 | 30.337 | 5.154 | **0.1974** | 0.0943 |
+
+- **Thứ tự offline giữ nguyên khi chạy online:** H1 > SASRec > EASE, và H1 hơn SASRec ở 8/9 tuần.
+- **Slot "game mới đang hot" cao nhất, hơn H1 17%.** 5.154 hit đến từ game lạnh, loại game CF không gợi ý được.
+  Nhưng lợi thế giảm dần qua các tuần (+0,060 → +0,003), vì danh sách đóng băng ngày 01/11. Nếu bật slot này thì danh
+  sách cần làm mới thường xuyên, ví dụ hằng ngày từ chính luồng review.
+- **Tuần 21/11 (Steam Autumn Sale):** lượng review gấp khoảng 4 lần tuần thường; SASRec tăng (0.184), EASE giảm
+  (0.108). Đây là loại thay đổi mà giám sát online bắt được nhưng điểm offline không thấy.
+- Dashboard (render headless bằng `streamlit.testing`) hiện đủ 5 hệ, cột hit game lạnh khớp đáp án.
+
+![Dashboard lúc producer đang phát 5.000 review/s (bản v3)](img/stream-dashboard.png)
+
+*Ảnh chụp lúc chạy live với bộ v3 (đã qua 1,07 triệu review, tới ngày 26/11): game hot 3 ngày gần nhất, hit-rate theo
+tuần (tuần sale vừa xuất hiện), throughput và độ trễ từng batch. Bố cục dashboard với v4.1 giống hệt, chỉ khác bộ hệ.*
+
+### Bản v3 (10/12/2026, lịch sử)
+
+Bộ đầu tiên gồm 4 mô hình (SASRec, EASE, Spark ALS, `pop_recent`) trên 100k user đánh giá của v3. `check_reference.py`
+in `OK: exact match` cho cả 4 mô hình và từng tuần, trong ba kịch bản: (1) phát hết rồi chạy `--once` (46 batch);
+(2) **kill job giữa chừng** (`docker kill` ở batch 13) rồi chạy lại: job resume từ batch 13, không mất, không trùng;
+(3) **live**: job chạy liên tục trong khi producer phát 5.000 review/s.
 
 | Mô hình | Sự kiện được tính | Hit | Hit-rate online | Recall@20 offline (test B) |
 |---|---|---|---|---|
-| SASRec | 160.151 | 28.991 | **0.1810** | 0.2187 |
-| EASE | 160.151 | 22.436 | **0.1401** | 0.1579 |
-| ALS | 160.151 | 18.271 | **0.1141** | 0.1303 |
-| pop_recent | 160.151 | 18.116 | **0.1131** | 0.1456 |
+| SASRec | 160.151 | 28.991 | 0.1810 | 0.2187 |
+| EASE | 160.151 | 22.436 | 0.1401 | 0.1579 |
+| ALS | 160.151 | 18.271 | 0.1141 | 0.1303 |
+| pop_recent | 160.151 | 18.116 | 0.1131 | 0.1456 |
 
-- Hit-rate online thấp hơn Recall@20 offline: offline chỉ chấm user/game "warm" và lấy trung bình theo user, còn luồng
-  tính theo từng review và có cả game mới ra. Thứ tự các mô hình cá nhân hoá vẫn giữ nguyên: SASRec > EASE > ALS.
-- **Tuần 21/11 (Steam Autumn Sale)**, lượng review gấp khoảng 4 lần tuần thường: hit-rate của `pop_recent` tăng gấp đôi
-  (0,075 → 0,164), SASRec tăng (0,152 → 0,209), còn EASE và ALS giảm. Đây là loại thay đổi mà giám sát online bắt
-  được nhưng điểm offline không thấy. Ngoài tuần đó, hit-rate gần như phẳng trong 2 tháng, dù top-20 là ảnh chụp tĩnh.
-
-![Dashboard lúc producer đang phát 5.000 review/s](img/stream-dashboard.png)
-
-*Dashboard chụp lúc live (đã qua 1,07 triệu review, tới ngày 26/11): game hot 3 ngày gần nhất, hit-rate theo tuần
-(tuần sale vừa xuất hiện), throughput và độ trễ từng batch.*
-
-### Cập nhật v4.1 (11/12/2026)
-
-Dữ liệu trên HF đã đổi sang 5 hệ của v4.1 trên 100k user khác (view `full` của benchmark v4), nên bảng trên là số
-của bản v3. Đáp án mới (`docs/streaming-kafka.md`, mục 4) do `scripts/demo/verify_stream.py` tính trên file replay:
-
-| Hệ | Sự kiện được tính | Hit | Hit-rate tham chiếu | ndcg@20 full offline (test B) |
-|---|---|---|---|---|
-| SASRec | 153.695 | 25.182 | 0.1638 | 0.0833 |
-| EASE | 153.695 | 19.507 | 0.1269 | 0.0601 |
-| **H1** (SASRec + 0,25·EASE) | 153.695 | 26.001 | **0.1692** | 0.0855 |
-| pop_recent_ext | 153.695 | 17.903 | 0.1165 | 0.0842 |
-| **H1 + slot game mới** | 153.695 | 30.337 | **0.1974** | 0.0943 |
-
-Slot "game mới đang hot" hơn H1 17% tổng, nhưng lợi thế giảm dần qua các tuần (+0,060 → +0,003) vì danh sách đóng băng
-ngày 01/11.
-
-**Đã chạy lại toàn bộ stack với dữ liệu v4.1** (11/12/2026, Ubuntu 26.04, Docker native, không có `kafka-ui`, driver
-1,5 GB vì máy còn khoảng 5 GB RAM trống): producer `--rate 0` phát 2.284.830 review trong 19,8 s (115.671/s, 0 lỗi),
-`stream_job --once` xử lý hết trong 46 batch (khoảng 77.000–87.000 review/s mỗi batch, nhanh hơn Docker Desktop vì bind
-mount native), `check_reference.py` in **`OK: exact match with reference_hit_rate (all models, all weeks)`** cho cả 5
-hệ. Dashboard (render headless bằng `streamlit.testing`) hiện đủ 5 hệ, cột hit game lạnh khớp đáp án.
+Hit-rate online thấp hơn Recall@20 offline, vì offline chỉ chấm user/game "warm" và lấy trung bình theo user, còn luồng
+tính theo từng review và có cả game mới ra. Thứ tự SASRec > EASE > ALS giữ nguyên.
 
 ## 3. Benchmark
+
+Đo với bộ v3 (4 mô hình, 400.000 dòng top-20). Throughput và độ trễ do chi phí cố định của mỗi micro-batch
+quyết định, không phụ thuộc bộ hệ; lần chạy v4.1 ở mục 2 cho tốc độ tương đương hoặc nhanh hơn.
 
 `uv run --group stream python -m streaming.benchmark --rates 100,1000,5000 --seconds 90` (thêm một vòng 20.000/s × 30 s).
 Mỗi rate: topic mới, job chạy liên tục, producer phát `rate × seconds` review, đợi job xử lý hết. Job ghi output vào
