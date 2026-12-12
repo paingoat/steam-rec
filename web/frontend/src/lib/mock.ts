@@ -4,8 +4,12 @@ import type { GameDetail, Model, RecItem, RecResult } from "./types";
 // app_id là game thật để ảnh header.jpg của Steam hiển thị được.
 type Row = [app_id: number, title: string, rating: string, positive_ratio: number, price: number, tags: string[]];
 
-const ROWS: Record<Model, Row[]> = {
-  als: [
+type Group = "cf" | "content" | "popular";
+// Model v4.1 -> nhóm dữ liệu giả (CF cá nhân hoá hay popularity)
+const GROUP: Record<Model, Group> = { h1: "cf", h1_new_hot: "cf", sasrec: "cf", ease: "cf", pop_recent_ext: "popular" };
+
+const ROWS: Record<Group, Row[]> = {
+  cf: [
     [1245620, "ELDEN RING", "Very Positive", 92, 59.99, ["Souls-like", "Open World", "Dark Fantasy", "RPG", "Difficult"]],
     [374320, "DARK SOULS III", "Overwhelmingly Positive", 94, 59.99, ["Souls-like", "Dark Fantasy", "RPG", "Difficult", "Action"]],
     [814380, "Sekiro: Shadows Die Twice", "Overwhelmingly Positive", 95, 59.99, ["Souls-like", "Difficult", "Action", "Ninja", "Singleplayer"]],
@@ -17,7 +21,7 @@ const ROWS: Record<Model, Row[]> = {
     [413150, "Stardew Valley", "Overwhelmingly Positive", 98, 14.99, ["Farming Sim", "Life Sim", "Pixel Graphics", "Relaxing", "Co-op"]],
     [105600, "Terraria", "Overwhelmingly Positive", 97, 9.99, ["Sandbox", "Survival", "2D", "Crafting", "Adventure"]],
   ],
-  cb: [
+  content: [
     [275850, "No Man's Sky", "Very Positive", 82, 59.99, ["Open World", "Survival", "Space", "Exploration", "Crafting"]],
     [108600, "Project Zomboid", "Very Positive", 93, 19.99, ["Survival", "Zombies", "Open World", "Sandbox", "Multiplayer"]],
     [892970, "Valheim", "Very Positive", 94, 19.99, ["Survival", "Open World", "Crafting", "Co-op", "Viking"]],
@@ -29,7 +33,7 @@ const ROWS: Record<Model, Row[]> = {
     [251570, "7 Days to Die", "Very Positive", 88, 24.99, ["Survival", "Zombies", "Open World", "Crafting", "Voxel"]],
     [1623730, "Palworld", "Very Positive", 93, 29.99, ["Survival", "Open World", "Creature Collector", "Crafting", "Co-op"]],
   ],
-  popularity: [
+  popular: [
     [271590, "Grand Theft Auto V", "Very Positive", 86, 29.99, ["Open World", "Action", "Multiplayer", "Crime", "Third Person"]],
     [359550, "Tom Clancy's Rainbow Six Siege", "Very Positive", 85, 19.99, ["FPS", "PvP", "Tactical", "Multiplayer", "Shooter"]],
     [578080, "PUBG: BATTLEGROUNDS", "Mixed", 57, 0, ["Battle Royale", "Shooter", "Multiplayer", "PvP", "FPS"]],
@@ -43,8 +47,8 @@ const ROWS: Record<Model, Row[]> = {
   ],
 };
 
-function items(model: Model, source: string): RecItem[] {
-  return ROWS[model].map(([app_id, title, rating, positive_ratio, price_final, tags], i) => ({
+function items(group: Group, source: string, withScore = true): RecItem[] {
+  return ROWS[group].map(([app_id, title, rating, positive_ratio, price_final, tags], i) => ({
     rank: i + 1,
     app_id,
     title,
@@ -52,8 +56,9 @@ function items(model: Model, source: string): RecItem[] {
     positive_ratio,
     price_final,
     tags,
-    score: Math.round((model === "popularity" ? 1 - i * 0.07 : 0.82 - i * 0.05) * 1e4) / 1e4,
+    score: withScore ? Math.round((group === "popular" ? 1 - i * 0.07 : 0.82 - i * 0.05) * 1e4) / 1e4 : null,
     source,
+    indexed: true,
   }));
 }
 
@@ -62,10 +67,11 @@ export function mockForUser(userId: number, model: Model, known: boolean): RecRe
     return {
       user_id: userId,
       mode: "fallback:popularity (no history)",
-      items: items("popularity", "popularity"),
+      items: items("popular", "popularity"),
     };
   }
-  return { user_id: userId, mode: `precomputed:${model}`, run_id: "mock", items: items(model, model) };
+  // top-K v4.1 không có score (giống backend thật)
+  return { user_id: userId, mode: `precomputed:${model}`, run_id: "mock", items: items(GROUP[model], model, false) };
 }
 
 // Catalog giả = mọi game xuất hiện trong ROWS (không trùng app_id)
@@ -99,7 +105,7 @@ export function mockForTags(tags: string[], exclude?: number, k = 10): RecResult
   return {
     mode: scored.length ? "cold-start:tags" : "fallback:popularity (no known tags)",
     unknown_tags: tags.filter((t) => !known.has(norm(t))),
-    items: (scored.length ? scored : items("popularity", "popularity").map((i) => ({ g: mockGame(i.app_id)!, score: i.score })))
+    items: (scored.length ? scored : items("popular", "popularity").map((i) => ({ g: mockGame(i.app_id)!, score: i.score ?? 0 })))
       .slice(0, k)
       .map(({ g, score }, i) => ({
         rank: i + 1,
@@ -111,6 +117,7 @@ export function mockForTags(tags: string[], exclude?: number, k = 10): RecResult
         tags: g.tags.slice(0, 5),
         score: Math.round(score * 1e4) / 1e4,
         source: scored.length ? "cb-tags" : "popularity",
+        indexed: true,
       })),
   };
 }

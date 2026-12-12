@@ -6,12 +6,13 @@ import type { GameDetail, Model, RecResult, UserCheck } from "./types";
 const API_URL = process.env.NEXT_PUBLIC_API_URL;
 export const USING_MOCK = !API_URL;
 
-// User có top-K ở run v2 (20261125T045027Z-dbf308a-v2full). Khi có backend, login lấy từ /api/health (known_sample).
-export const SAMPLE_USERS = [378, 671, 694, 856];
-export const MODELS: Model[] = ["als", "cb", "popularity"];
+// User có top-K v4.1 (run 20261207T160150Z-1aed5df-v3full). Khi có backend, login lấy từ /api/health (known_sample).
+export const SAMPLE_USERS = [625, 671, 1004, 1125];
+export const MODELS: Model[] = ["h1", "h1_new_hot", "sasrec", "ease", "pop_recent_ext"];
+export const DEFAULT_MODEL: Model = "h1";
 
 export function parseModel(raw: unknown): Model {
-  return MODELS.includes(raw as Model) ? (raw as Model) : "als";
+  return MODELS.includes(raw as Model) ? (raw as Model) : DEFAULT_MODEL;
 }
 
 async function get<T>(path: string): Promise<T> {
@@ -96,7 +97,7 @@ export function prettyTag(t: string): string {
     .join(" ");
 }
 
-// Tìm game theo tên trong catalog (adapter của backend lọc demo.catalog)
+// Tìm game theo tên trong catalog (adapter của backend lọc demo.games)
 export async function searchGames(q: string): Promise<GameDetail[]> {
   if (!API_URL) {
     const needle = q.trim().toLowerCase();

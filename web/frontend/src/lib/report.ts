@@ -1,11 +1,15 @@
-// Số liệu chép từ reports/benchmark.md, reports/eda.md và reports/eda_time_split.md (run full v2 trên Colab).
+// Số liệu chép nguyên từ report của repo (không tự tính lại):
+// - RUN, METRICS (test, protocol B: refit train+val, ndcg@20 theo view warm/full/cold): reports/benchmark_v4.md,
+//   tóm tắt reports/v4-tom-tat.md (run 20261207T160150Z-1aed5df-v3full)
+// - hit-rate online: docs/streaming-kafka.md mục 4 = stream_manifest.json["reference_hit_rate"] (fetch_stream.py)
+// - DATASET: reports/eda.md, reports/eda_time_split.md
 // Khi có run mới thì cập nhật file này cho khớp report.
 
 export const RUN = {
-  id: "20261125T045027Z-dbf308a-v2full",
-  hardware: "Colab CPU High-RAM · 8 vCPU · Spark local[*] (single machine)",
+  id: "20261207T160150Z-1aed5df-v3full",
+  hardware: "Spark ETL on Colab CPU high-mem · SASRec / EASE / Two-Tower on a Colab A100",
   evalUsers: 100_000,
-  split: "train < 2022-09-01 ≤ validation < 2022-11-01 ≤ test (ends 2022-12-31)",
+  split: "train < 2022-09-01 ≤ validation < 2022-11-01 ≤ test (ends 2022-12-31) · protocol B: refit on train+val",
 };
 
 export const DATASET = [
@@ -21,45 +25,67 @@ export const PIPELINE = [
   { step: "Metadata", detail: "HF dataset + SteamSpy tags" },
   { step: "Silver", detail: "clean, dedup, DQ report" },
   { step: "Gold", detail: "global time split, k-core on train" },
-  { step: "Models", detail: "Popularity · ALS · CB" },
-  { step: "Top-K", detail: "precomputed per user" },
-  { step: "Demo bundle", detail: "~113 MB on HF Hub" },
+  { step: "Models", detail: "SASRec · EASE (GPU) + Spark baselines" },
+  { step: "Hybrid", detail: "H1 = weighted RRF + new-hot slot" },
+  { step: "Top-20", detail: "precomputed per user, frozen 2022-11-01" },
+  { step: "Kafka replay", detail: "online hit-rate, Spark Streaming" },
   { step: "This website", detail: "FastAPI + Next.js" },
 ];
 
 export const MODELS = [
   {
-    key: "popularity",
-    name: "Popularity",
-    how: "Ranks games by number of positive reviews, masking what the user already reviewed.",
-    usedIn: "Fallback for unknown users and when no tag is picked",
+    key: "h1",
+    name: "H1 · SASRec + EASE (default)",
+    how: "Weighted reciprocal-rank fusion of the SASRec and EASE top lists (weights 1.0 and 0.25). Chosen on validation; slightly but significantly better than SASRec alone in every view.",
+    usedIn: "Discovery Feed (default tab)",
   },
   {
-    key: "als",
-    name: "ALS (implicit)",
-    how: "Spark MLlib matrix factorization on positive reviews, confidence 1 + log1p(hours). Rank 32, α = 5, λ = 0.1, 10 iterations.",
-    usedIn: "Recommended for You (default model)",
+    key: "h1_new_hot",
+    name: "H1 + new-release slot",
+    how: "H1 with its last slot (rank 20) given to the most-reviewed new release of the last 30 days that the user has not seen. Gives collaborative filtering a way to reach games released after the index was built. Option C: behind a flag.",
+    usedIn: "Discovery Feed (H1 + new-hot tab)",
+  },
+  {
+    key: "sasrec",
+    name: "SASRec",
+    how: "Self-attentive sequential model over each user's ordered positive reviews (d = 128, early stopping on validation). Best single model.",
+    usedIn: "Discovery Feed, and inside H1",
+  },
+  {
+    key: "ease",
+    name: "EASE",
+    how: "Closed-form item-item linear autoencoder on the user × game matrix (λ = 300). Adds item-to-item signal that SASRec misses.",
+    usedIn: "Discovery Feed, and inside H1",
+  },
+  {
+    key: "pop_recent_ext",
+    name: "Popular in the last 30 days",
+    how: "Positive reviews in the last 30 days over the extended catalog (new games included), masking what the user already reviewed.",
+    usedIn: "Discovery Feed, backfill",
   },
   {
     key: "cb",
-    name: "Content-based (TF-IDF)",
-    how: "TF-IDF over tags + Steam genres/categories + description (tags filled from SteamSpy, descriptions from a public HF dataset when v28 has none), item-kNN from the user's history. Cold-start: cosine between chosen tags/genres and game tokens.",
-    usedIn: "Recommended for You, Similar Titles, Browse by Tags / Genres",
+    name: "Content-based (TF-IDF tags)",
+    how: "Cosine between the chosen tags/genres and each game's TF-IDF tag vector, with a light popularity prior. Content models stay weak on cold games (cold ndcg@20 ≤ 0.012), so they serve only new users and similar games.",
+    usedIn: "Similar Titles, Browse by Tags / Genres",
   },
 ];
 
-// Test metrics, K = 10 và K = 20, đánh giá một lần trên test (reports/benchmark.md, run v2)
+// Test, protocol B, 100k user, ndcg@20 theo view (reports/benchmark_v4.md); Δ full so với SASRec (paired bootstrap);
+// hitRate = hit-rate online khi phát lại 153,695 review tích cực của giai đoạn test qua Kafka (docs/streaming-kafka.md)
 export const METRICS = [
-  { model: "Popularity", recall10: 0.0339, ndcg10: 0.0174, recall20: 0.0565, ndcg20: 0.0234, coverage: 0.002, eligible: 1.0 },
-  { model: "ALS", recall10: 0.0781, ndcg10: 0.0428, recall20: 0.1243, ndcg20: 0.0552, coverage: 0.026, eligible: 1.0 },
-  { model: "CB TF-IDF", recall10: 0.0278, ndcg10: 0.0153, recall20: 0.044, ndcg20: 0.0196, coverage: 0.657, eligible: 1.0 },
+  { model: "H1 (default)", warm: 0.1004, full: 0.0855, cold: 0.0, recall20: 0.1884, delta: "+0.0022", hitRate: 0.1692 },
+  { model: "H1 + new-hot", warm: 0.0986, full: 0.0943, cold: 0.064, recall20: 0.2258, delta: "+0.0110", hitRate: 0.1974 },
+  { model: "SASRec", warm: 0.0978, full: 0.0833, cold: 0.0, recall20: 0.1853, delta: "—", hitRate: 0.1638 },
+  { model: "EASE", warm: 0.0703, full: 0.0601, cold: 0.0, recall20: 0.1341, delta: "-0.0232", hitRate: 0.1269 },
+  { model: "Popular 30 days", warm: 0.0331, full: 0.0842, cold: 0.3471, recall20: 0.1448, delta: "+0.0009", hitRate: 0.1165 },
 ];
 
 export const NOTES = [
-  "One global time split for everyone: models learn only from reviews before 2022-09-01, are tuned on Sep–Oct 2022 and tested once on Nov–Dec 2022 (the Autumn and Winter sales). No future review of any user leaks into training.",
-  "Each test user has all their positive reviews in the test window as targets (1.45 per user on average). Recall@K = hits / min(K, targets); NDCG uses the matching ideal ranking.",
-  "23.8% of test targets are games that were not in the training data (mostly new releases). No collaborative model can recommend them, so they are reported separately and left out of the metrics.",
-  "ALS is the most accurate: about 2.2× the Recall@20 of popularity. It was fit once on the training period (about 19 minutes on one machine).",
-  "Enriched metadata fixed content-based coverage: CB now fills a full top-K for 100% of users (72% in the previous run) and covers 66% of the catalog vs 2.6% for ALS.",
-  "Numbers are not directly comparable with the previous run (per-user leave-last-out split, one target per user).",
+  "One global time split for everyone: models learn only from reviews before 2022-09-01, are tuned on Sep–Oct 2022 and tested once on Nov–Dec 2022 (the Autumn and Winter sales). Protocol B refits the chosen configs on train + validation before the test.",
+  "Three views of the same 100k test users: warm (targets in the CF index), full (all targets) and cold (only games outside the index). 16% of test targets are new releases (first review ≤ 90 days before the cut-off), most of them outside the index. Collaborative models score 0 on cold, so putting cold games back costs every CF model about 15%.",
+  "H1 beats SASRec by +0.0022 full ndcg@20 [95% CI +0.0017; +0.0028] (paired bootstrap, 1000 replicates over users). Five content models (TF-IDF, MiniLM kNN, three Two-Tower variants) reach at most 0.012 on cold, while simply counting new hot games reaches 0.347.",
+  "The new-release slot adds +0.0110 full ndcg@20 on test, but validation does not confirm it: the gain depends on how long the CF index stays frozen (2 months in this test). Hence option C: H1 by default, the slot behind a flag.",
+  "Online check: replaying the test reviews through Kafka against the frozen top-20 keeps the offline order H1 > SASRec > EASE. The new-release slot leads (+17% over H1), but its edge fades from week to week because its list is frozen too.",
+  "Spark baselines from earlier runs (v2/v3): ALS test ndcg@20 0.0581, popularity 0.0237, CB TF-IDF 0.0205 (warm view, protocol B, reports/benchmark_v3.md).",
 ];

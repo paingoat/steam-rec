@@ -5,8 +5,12 @@ import { GameImage } from "./GameImage";
 import { Rating } from "./Rating";
 
 const MODEL_LABEL: Record<string, string> = {
-  als: "ALS (collaborative filtering)",
-  cb: "Content-based (TF-IDF)",
+  h1: "H1 · SASRec + EASE (default)",
+  h1_new_hot: "H1 + new-release slot",
+  sasrec: "SASRec (sequential)",
+  ease: "EASE (item-item)",
+  pop_recent_ext: "Popular in the last 30 days",
+  "pop_recent_ext-backfill": "Popular in the last 30 days (backfill)",
   popularity: "Popularity",
   "popularity-backfill": "Popularity (backfill)",
 };
@@ -37,10 +41,20 @@ export function DiscoverCard({ item }: { item: RecItem }) {
             <p className="mt-0.5 text-[13px] text-muted">
               Recommended by <span className="text-text">{MODEL_LABEL[item.source] ?? item.source}</span>
             </p>
+            {item.indexed === false && (
+              <span
+                className="mt-1 inline-block rounded-[2px] bg-[#1a3a5c] px-2 py-0.5 text-[11px] text-[#66c0f4]"
+                title="Released recently: not in the collaborative-filtering index yet"
+              >
+                New release · outside the CF index
+              </span>
+            )}
           </div>
           <div className="shrink-0 text-right">
             <div className="text-2xl font-semibold text-muted">#{item.rank}</div>
-            <div className="font-mono text-[11px] text-muted">score {item.score.toFixed(4)}</div>
+            {item.score !== null && (
+              <div className="font-mono text-[11px] text-muted">score {item.score.toFixed(4)}</div>
+            )}
           </div>
         </div>
 
