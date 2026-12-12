@@ -1,9 +1,9 @@
-# Hợp đồng hạ tầng Docker (chung cho mọi nhánh)
+# Hợp đồng hạ tầng Docker (hạ tầng chính + streaming)
 
-> File này **giống hệt nhau** trên `main`, `feat/infra-update-v1` và `stream/kafka`. Muốn đổi thì đổi ở cả ba nhánh
-> bằng cùng một commit (cherry-pick), để khi merge không bị conflict.
+> Các nhánh hạ tầng (`feat/infra-update-v1`) và streaming (`stream/kafka`) đã merge vào `main`. File này là hợp đồng
+> giữa hai file compose trên `main`; đổi tên service, cổng hay network thì sửa ở đây cùng commit với compose.
 
-Mục tiêu: nhánh hạ tầng chính (SILO, Spark, Airflow, web) và nhánh streaming (Kafka) build **độc lập**, mỗi nhánh một
+Mục tiêu: phần hạ tầng chính (SILO, Spark, Airflow, web) và phần streaming (Kafka) build **độc lập**, mỗi phần một
 file compose, nhưng chạy chung một mạng Docker và gọi nhau bằng tên service cố định.
 
 ## 1. Network chung
@@ -21,20 +21,20 @@ networks:
 
 ## 2. Project và file compose
 
-| Nhánh | File compose | `name:` (project) | Thư mục riêng của nhánh |
+| Phần | File compose | `name:` (project) | Thư mục riêng |
 |---|---|---|---|
 | hạ tầng chính | `infra/compose.yaml` | `steam-rec` | `infra/compose.yaml`, `infra/spark/`, `infra/airflow/`, `infra/web/`, `scripts/infra/` |
 | streaming | `infra/stream/docker-compose.yml` | `steam-rec-stream` | `infra/stream/`, `streaming/` |
 
-- Hai project khác tên, nên `docker compose up` của nhánh này không coi container của nhánh kia là "orphan".
+- Hai project khác tên, nên `docker compose up` của phần này không coi container của phần kia là "orphan".
 - `container_name` luôn có tiền tố `steam-rec-` (ví dụ `steam-rec-kafka`).
-- **Mỗi nhánh chỉ sửa file compose và thư mục của mình.**
+- **Mỗi phần chỉ sửa file compose và thư mục của mình.**
 
 ## 3. Tên service và cổng
 
 Trong network, gọi nhau bằng **tên service** (hostname). Cổng ra host luôn bind `127.0.0.1` (không mở ra ngoài máy).
 
-| Service (hostname) | Nhánh | Cổng trong network | Cổng host | Ghi chú |
+| Service (hostname) | Phần | Cổng trong network | Cổng host | Ghi chú |
 |---|---|---|---|---|
 | `silo` | chính | 9000 (S3), 9001 (console) | 9000, 9001 | object store S3 (MinIO fork), bucket `steam-rec` |
 | `spark-master` | chính | 7077, UI 8080 | 8080 | `spark://spark-master:7077` |
@@ -46,7 +46,7 @@ Trong network, gọi nhau bằng **tên service** (hostname). Cổng ra host lu�
 | `web-frontend` | chính | 3000 | 3000 | Next.js |
 | **`kafka`** | **streaming** | **9092** (listener `PLAINTEXT`, cho container) | **9094** (listener `EXTERNAL`, cho producer chạy trên host) | KRaft 1 node |
 | **`kafka-ui`** | **streaming** | 8080 | **8090** | |
-| **`stream-job`** | **streaming** | UI 4040 | **4041** | Spark UI của job streaming (4040 trên host là driver nhánh chính) |
+| **`stream-job`** | **streaming** | UI 4040 | **4041** | Spark UI của job streaming (4040 trên host là driver của phần chính) |
 | (dự trữ) `prometheus`, `grafana` | sau | 9090 / 3000 | 9090 / 3001 | chưa làm |
 
 Quy ước cho streaming:
@@ -61,12 +61,12 @@ KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,E
 ```
 
 - Spark Structured Streaming chạy `local[2]` (mặc định), hoặc gửi lên cluster chung `spark://spark-master:7077` khi
-  profile `spark` của nhánh chính đang chạy. Lake chung (nếu cần) là SILO `http://silo:9000`.
+  profile `spark` của phần chính đang chạy. Lake chung (nếu cần) là SILO `http://silo:9000`.
 
 ## 4. Biến môi trường và secret
 
 - Mỗi compose có file env riêng, **gitignored**, kèm `.env.example` được commit:
-  - nhánh chính: `infra/.env`;
+  - phần chính: `infra/.env`;
   - streaming: `infra/stream/.env`, biến có tiền tố `KAFKA_`.
 - Không commit secret (mật khẩu, token).
 

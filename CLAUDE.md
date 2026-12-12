@@ -1,7 +1,8 @@
 # Steam Recommendation — hướng dẫn cho Claude Code
 
 Dự án chỉ dùng **Claude Code**: hướng dẫn cho agent nằm duy nhất ở file này và `.claude/` (skills). Không thêm
-`AGENTS.md`, `.codex/`, `.agents/` hay file hướng dẫn cho agent khác (đã gitignore).
+`AGENTS.md`, `.codex/`, `.agents/` hay file hướng dẫn cho agent khác (đã gitignore). Ngoại lệ: `web/frontend/AGENTS.md`
+do `next dev` tự sinh (khối `nextjs-agent-rules`), giữ trong git để cây sạch; đừng sửa tay.
 
 Bối cảnh dự án: xem `.claude/context/` (gitignored) (propose, plan). Local Ubuntu là source of truth cho code,
 dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute tạm thời.
@@ -29,7 +30,7 @@ dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute t
 
 - Một compose `infra/compose.yaml` (project `steam-rec`), chia profile: mặc định SILO, `spark` (master + 2 worker),
   `airflow` (kèm spark), `web`, `client` (driver tạm thời). Tên service, cổng, network ngoài `steam-rec-net`: theo
-  `docs/infra-contract.md`, file này giống hệt trên nhánh `stream/kafka`; đổi thì cherry-pick sang cả hai nhánh.
+  `docs/infra-contract.md` (hợp đồng chung với compose streaming `infra/stream/`; đổi thì sửa cùng commit với compose).
 - Luôn bật bằng `scripts/infra/up.sh [--env-file infra/.env.local|.env.vps] <profile...>`: script tự tính tổng
   `mem_limit` so với RAM trống. **Không bật mọi profile cùng lúc ở local** (khoảng 7 GB; riêng `airflow` gồm spark khoảng 5,7 GB).
 - `guard.sh` **không** giới hạn được container. Với container, `mem_limit = memswap_limit` trong compose là lớp bảo
@@ -50,11 +51,11 @@ dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute t
   `Demo` tự đọc `data/replay/` nếu có; web chỉ hiện 5 hệ v4.1, model v2 (`als`/`cb`/`popularity`) chỉ còn ở CLI.
 - Người làm web không cần Colab: các quy tắc Colab bên dưới chỉ áp dụng cho pipeline.
 
-## Nhánh streaming (Kafka) — đọc `docs/streaming-kafka.md` trước khi làm
+## Streaming (Kafka) — đọc `docs/streaming-kafka.md` trước khi làm
 
 - Code streaming đặt trong `streaming/` (docker-compose trong `infra/stream/`); hiển thị web thì thêm adapter trong `web/`.
 - Docker: theo `docs/infra-contract.md` (network ngoài `steam-rec-net`, project `steam-rec-stream`, service `kafka`/`kafka-ui`,
-  cổng cố định). Chỉ sửa `infra/stream/`; compose của nhánh chính là `infra/compose.yaml`, không đụng tới.
+  cổng cố định). Chỉ sửa `infra/stream/`; compose của phần chính là `infra/compose.yaml`, không đụng tới.
 - **Không sửa `src/steam_rec/`, `configs/`, `scripts/colab/`, `scripts/demo/`**; thư viện mới vào dependency group
   `stream` của `pyproject.toml`.
 - Dữ liệu: `uv run --with huggingface_hub python scripts/demo/fetch_stream.py` → `data/replay/` (replay, top-20 của
@@ -77,7 +78,8 @@ dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute t
   Lần đăng nhập đầu là flow copy-paste mã trong trình duyệt, nên người dùng phải tự làm; agent không chạy được.
 - **Nhiều tài khoản:** máy có nhiều tài khoản Colab; chạy CLI qua wrapper `colab-as <profile> <lệnh>` (mỗi profile một HOME
   riêng, `colab-as ls`, `colab-as all usage`). **Hỏi người dùng dùng tài khoản nào** trước khi tạo VM/tiêu CU; dùng cùng
-  một profile cho cả vòng đời session (`new`/`exec`/`stop`). Plan v2 (2026-11-25) dùng profile `khai`, session `steam-rec-v2`.
+  một profile cho cả vòng đời session (`new`/`exec`/`stop`). v2 (2026-11-25): profile `khai`, session `steam-rec-v2`;
+  v3/v4: profile `quan`, session `steam-rec-v3` / `steam-rec-v4` (`.colab.conf`, xem `docs/runbook-colab.md`).
 - **Mạng local (WiFi, trước đây 4G) có hạn:** tránh kéo file nặng về local; **hỏi trước khi tải về bất kỳ file/tập > 100 MB** (Colab download,
   HF, dataset…). Ưu tiên xử lý dữ liệu lớn trên VM và chỉ mang về output gọn.
 - Không bao giờ lưu credentials vào repo: không có token, `kaggle.json`, `.env`, service-account JSON, và không nhúng PAT
