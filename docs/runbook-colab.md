@@ -14,6 +14,7 @@ Drive: `/content/drive/MyDrive/Research/steam-rec/<run_id>/`.
 | v2 (2026-11-25) | `steam-rec-v2` | `khai` | CPU high-mem | từng stage (mục 1–5) | `reports/benchmark_notes.md` |
 | v3 (2026-12-07/08) | `steam-rec-v3` | `quan` | A100 | `scripts/colab/overnight.sh` (mục 6) | `docs/runlog-v3.md` |
 | v4 / v4.1 (2026-12-08/11) | `steam-rec-v4` | `quan` | A100; CPU cho `v4.stream` | `VER=v4 scripts/colab/overnight.sh` | `docs/runlog-v4.md` |
+| bundle + history, hàng xóm EASE (2026-12-14 tối) | `steam-rec-v4` | `quan` | CPU high-mem, 0,17 CU | `PHASES=v4.serving` (EASE nghịch đảo trên CPU 13 phút, RAM đỉnh 40 GB) | `docs/runlog-v4.md` |
 | serving bundle v4.1 (2026-12-14) | `steam-rec-v4` | `quan` | CPU high-mem, 0,3 CU | `PHASES="v4.dry3 v4.legacy v4.report3 v4.serving"` | `docs/runlog-v4.md` |
 
 Các lệnh ở mục 1–5 dùng biến `S` cho tên session, ví dụ `S=steam-rec-v3`.

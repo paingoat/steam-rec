@@ -51,6 +51,8 @@ dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute t
   Bundle có 15 hệ (manifest: nhãn, nhóm, ndcg protocol B, hit-rate tham chiếu), mặc định `h1` = SASRec + 0.25·EASE;
   top-K từng hệ nạp lười (LRU). Web lấy danh sách model từ `GET /api/models`: **thêm model = export bundle + manifest,
   không sửa web**. Bundle v2 (`fetch_bundle.py`) và `fetch_stream.py` đã deprecated.
+- Bundle còn có `history.parquet` (review trước 01/11/2022, có giờ chơi) và `item_neighbors.parquet` (top-50 hàng xóm
+  EASE protocol B): nguồn của hàng "Because You Played X" (`/api/because`) và trang lịch sử `/history`.
 - Re-ranking theo rule (không phải inference): event "I just played this" → topic Kafka `steam.web.events` →
   `web/backend/rerank.py` (bật bằng `STEAM_REC_KAFKA`; không có Kafka thì giữ event trong bộ nhớ).
 - Người làm web không cần Colab: các quy tắc Colab bên dưới chỉ áp dụng cho pipeline.

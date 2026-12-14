@@ -42,6 +42,7 @@ uv run --group stream streamlit run streaming/dashboard.py                      
 
 ```bash
 uv run python -m streaming.rerank_eval --model h1 --lam 0.01     # kết quả 14/12: reports/v4/rerank_eval_h1.json
+uv run python -m streaming.because_eval                           # hàng "Because You Played X": reports/v4/because_eval.json
 ```
 
 Benchmark (topic riêng `steam.bench`, không đụng `data/stream/`), kết quả và báo cáo trong
