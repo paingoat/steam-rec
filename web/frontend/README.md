@@ -23,10 +23,10 @@ NEXT_PUBLIC_API_URL=http://localhost:8000
 | Route | What | Data |
 |---|---|---|
 | `/login` | Sign in with a numeric `user_id` (cookie `uid`, no password); sample users of the current run | `GET /api/health` (`known_sample`) |
-| `/discover?model=h1\|h1_new_hot\|sasrec\|ease\|pop_recent_ext` | Feature [1]: the user's precomputed top-20 (v4.1, default H1), model tabs, `mode` badge, "New release" badge for games outside the CF index, popularity fallback notice | `GET /api/recommend/{user_id}` |
-| `/game/[app_id]` | Game detail + **Similar Titles** (feature [2]: game tags → cold-start, game itself excluded) | `GET /api/games/{app_id}`, `GET /api/games/{app_id}/similar` |
+| `/discover?model=<name>` | Feature [1]: the user's precomputed top-20 (serving bundle v4.1, default H1), model dropdown grouped by family (`ModelPicker`, list from `GET /api/models`) with description and metrics, `mode` badge, "New release" badge for games outside the CF index, popularity fallback notice, re-rank banner and ▲/▼ arrows after "I just played this" | `GET /api/models`, `GET /api/recommend/{user_id}` |
+| `/game/[app_id]` | Game detail + **Similar Titles** (feature [2]: game tags + genres → cold-start over the extended catalog, game itself excluded) + "I just played this 👍 / didn't like it 👎" (event → Kafka → re-ranked feed) | `GET /api/games/{app_id}`, `GET /api/games/{app_id}/similar`, `POST /api/events` |
 | `/browse?tags=a,b` / `/browse?q=` | Top categories, Genres + tag filter sidebar (cold-start by tags), title search | `GET /api/tags`, `GET /api/genres`, `GET /api/recommend/tags`, `GET /api/games?q=` |
-| `/about` | Dataset, pipeline, models, v4.1 benchmark table + online hit-rate (static, `src/lib/report.ts`) | — |
+| `/about` | Dataset, pipeline (static, `src/lib/report.ts`); models and the benchmark table + online hit-rate from the manifest | `GET /api/models` |
 
 `/discover` needs a session; the other pages are public.
 
@@ -44,7 +44,10 @@ All responses are JSON. Item lists follow `RecResult` / `RecItem` in `src/lib/ty
 | `GET /api/games?q=` | `GameDetail[]` | case-insensitive title match on `demo.games`, limit ~20 |
 | `GET /api/tags` | `string[]` | `demo.tag_vocab` without `g_`/`c_` tokens (normalized: lowercase, `_`) |
 | `GET /api/genres` | `string[]` | `g_*` tokens of `demo.tag_vocab` (game genres only); sent back as tags |
-| `GET /api/health` | `{run_id, cf_run_id, games, users, k, k_user, models, default_model, known_sample}` | `known_sample` = 4 users with a precomputed top-K |
+| `GET /api/health` | `{run_id, cf_run_id, version, games, users, k, k_user, models, default_model, known_sample, topk_cached, rerank}` | `known_sample` = 4 users with a precomputed top-K |
+| `GET /api/models` | `ModelsResponse {default, run_id, groups, models: ModelInfo[]}` | manifest registry of the serving bundle |
+| `POST /api/events` | `{ok, via, consumed, ms, event}` | server action `playedGame` ("I just played this" on `/game/[app_id]`) |
+| `DELETE /api/users/{id}/events` | `{cleared}` | server action `resetActivity` ("Reset activity" on `/discover`) |
 
 Every `RecItem` should also carry `price_final` and `positive_ratio` from `demo.games` (Demo itself does not return
 them); the UI hides them when missing. Enable CORS for the frontend origin. In FastAPI, declare

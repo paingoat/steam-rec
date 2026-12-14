@@ -143,3 +143,21 @@ CU: < 0,05 (152,90 → 152,86). Bundle: 10 triệu dòng, 13,1 MB; catalog 46.41
   (46 batch, driver 1,5 GB, không bật `kafka-ui` vì RAM trống chỉ khoảng 5 GB) → `check_reference.py`:
   **exact match** cho cả 5 hệ và mọi tuần. Image Spark job 1,67 GB, Kafka 4.1.0. Đã tắt stack sau khi chạy (`data/stream/` giữ lại cho dashboard).
 
+
+## Serving bundle v4.1 + model legacy theo protocol B (14/12/2026)
+
+Mục tiêu: một bundle phục vụ duy nhất cho web, CLI và Kafka (`serving_v41/`, 15 hệ, mỗi model một file), chạy lại 3
+model Spark của v2 (ALS, CB TF-IDF, popularity toàn thời gian) theo protocol B v4.1. Nhánh `feat/serving-v41`, profile
+`quan`, session `steam-rec-v4`, VM CPU high-mem (0,26 CU/giờ), trần 2 CU.
+`VER=v4 COLAB_GPU=cpu COLAB_HIGHMEM=1 V4_CU_CAP=2 PHASES="v4.dry3 v4.legacy v4.report3 v4.serving" scripts/colab/overnight.sh`
+
+| Mốc | Phase | Trạng thái | Ghi chú |
+|---|---|---|---|
+| 16:38 | VM | xong | CPU high-mem có ngay lượt đầu. Số dư 152,86 CU. |
+| 16:40 | Drive | xong | OAuth Drive qua Chrome (quan), không bị hỏi 2FA. |
+| 16:41 | v4.dry3 | đang chạy | Silver/Gold khôi phục trong 40 s, đang chép artifact từ Drive. |
+| 16:51 | v4.dry3 | lỗi → sửa | Legacy dry qua (popularity warm 0,0225, CB 0,0244 trên 2k user), report qua; v4-serving lỗi StopIteration khi thiếu h1 (dry không có EASE). Sửa fallback model mặc định, chạy lại. |
+| 16:53 | v4.dry3 | xong | Chạy lại: legacy (marker có sẵn), report và serving dry qua; gate dry của 10 hệ có candidate đều khớp. CU 0,1. |
+| 16:55 | v4.legacy | đang chạy | `popularity_all`: warm 0,023733 = v3 B 0,023733 (lệch 5e-7, gate qua); full 0,020173. |
+| 16:57 | v4.legacy | thiếu ALS | `cb_tfidf`: warm 0,020491 = v3 0,020491 (gate qua); full 0,017425. **ALS không chạy**: biến `MODELS` của dry3 còn trong kernel (kernel giữ `os.environ` giữa các exec) nên phase chỉ thấy 2 model. Sẽ chạy lại với `MODELS` ghi rõ. |
+| 17:09 | v4.report3, v4.serving | thiếu ALS | Report3 qua: mọi dòng cũ của metrics.json giữ nguyên, thêm `cb_tfidf`, `popularity_all`. Serving: 14 hệ qua gate, dừng vì thiếu `als_spark` (đúng thiết kế). Sửa phase, chạy lại legacy → report3 → serving. |
