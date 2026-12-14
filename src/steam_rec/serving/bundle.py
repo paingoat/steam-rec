@@ -81,6 +81,42 @@ class ServingBundle:
                 self._cache.popitem(last=False)
             return mat
 
+    # -------------------------------------------------------------- history / EASE neighbours (lazy, optional)
+    def has(self, name: str) -> bool:
+        return name in self.manifest.get("files", {}) and (self.root / name).exists()
+
+    def history(self) -> dict | None:
+        """history.parquet as arrays sorted by user_id (searchsorted lookup): app, day, positive, hours."""
+        with self._lock:
+            if getattr(self, "_hist", None) is None and self.has("history.parquet"):
+                t = pq.read_table(self.root / "history.parquet").to_pandas()
+                t = t.sort_values(["user_id", "date", "app_id"], ascending=[True, False, True], kind="stable")
+                self._hist = {"user": t["user_id"].to_numpy(np.int64), "app": t["app_id"].to_numpy(np.int64),
+                              "date": t["date"].astype(str).to_numpy(), "pos": t["is_recommended"].to_numpy(bool),
+                              "hours": t["hours"].fillna(0).to_numpy(np.float32)}
+            return getattr(self, "_hist", None)
+
+    def user_history(self, user_id: int) -> dict | None:
+        h = self.history()
+        if h is None:
+            return None
+        lo, hi = np.searchsorted(h["user"], [user_id, user_id + 1])
+        return {k: v[lo:hi] for k, v in h.items() if k != "user"}
+
+    def neighbors(self, app_id: int) -> list[int]:
+        """EASE neighbours of an indexed game, best first ([] for cold games or without the file)."""
+        with self._lock:
+            if getattr(self, "_nb", None) is None and self.has("item_neighbors.parquet"):
+                t = pq.read_table(self.root / "item_neighbors.parquet",
+                                  columns=["app_id", "neighbor_app_id", "rank"]).to_pandas()
+                t = t.sort_values(["app_id", "rank"], kind="stable")
+                self._nb = (t["app_id"].to_numpy(np.int64), t["neighbor_app_id"].to_numpy(np.int64))
+            nb = getattr(self, "_nb", None)
+        if nb is None:
+            return []
+        lo, hi = np.searchsorted(nb[0], [app_id, app_id + 1])
+        return nb[1][lo:hi].tolist()
+
     def cached(self) -> list[str]:
         return list(self._cache)
 
@@ -159,6 +195,77 @@ class ServingDemo:
                     src.append(f"{BACKFILL}-backfill")
         return {"user_id": user_id, "mode": f"precomputed:{model}", "run_id": self.run_id,
                 "items": self._rows(apps, src)}
+
+    # -------------------------------------------------------------- play history / because you played X
+    def history(self, user_id: int, limit: int | None = None, sort: str = "recent") -> dict:
+        """The user's reviews before the snapshot (dataset history): newest first, or most played first."""
+        h = self.bundle.user_history(user_id)
+        if h is None or not len(h["app"]):
+            return {"user_id": user_id, "known": h is not None and self.bundle.has_user(user_id), "stats": None,
+                    "items": []}
+        order = np.arange(len(h["app"]))
+        if sort == "hours":
+            order = np.argsort(-h["hours"], kind="stable")
+        items = []
+        for i in order[:limit] if limit else order:
+            a = int(h["app"][i])
+            g = self.games.loc[a] if a in self.games.index else None
+            items.append({"app_id": a, "title": g.title if g is not None else str(a),
+                          "tags": list(g.tags[:5]) if g is not None and g.tags is not None else [],
+                          "indexed": bool(g.indexed) if g is not None else False,
+                          "hours": round(float(h["hours"][i]), 1), "date": str(h["date"][i]),
+                          "is_recommended": bool(h["pos"][i])})
+        stats = {"games": len(h["app"]), "hours": round(float(h["hours"].sum()), 1),
+                 "positive": int(h["pos"].sum()), "first": str(h["date"][-1]), "last": str(h["date"][0])}
+        return {"user_id": user_id, "known": True, "stats": stats, "items": items}
+
+    def anchors(self, user_id: int) -> list[tuple[str, int, int]]:
+        """(kind, index in the user's history, app_id): the most played game (positive reviews first) and the latest
+        positive review that is a different game."""
+        h = self.bundle.user_history(user_id)
+        if h is None or not len(h["app"]):
+            return []
+        pos = np.flatnonzero(h["pos"])
+        pool = pos if len(pos) else np.arange(len(h["app"]))
+        most = int(pool[np.argmax(h["hours"][pool])])
+        out = [("most_played", most, int(h["app"][most]))]
+        recent = [int(i) for i in pos if int(h["app"][i]) != out[0][2]]   # history is newest first
+        if recent:
+            out.append(("recent_positive", recent[0], int(h["app"][recent[0]])))
+        return out
+
+    def because(self, user_id: int, k: int = 12) -> dict:
+        """"Because you played X" rows: X = most played game and latest positive review. Items = EASE neighbours of X
+        (the item-item model inside H1), games the user already reviewed removed; cold X or short lists are filled
+        by tag similarity over the extended catalog."""
+        from steam_rec.serving.rerank import TagSim
+
+        h = self.bundle.user_history(user_id)
+        rows = []
+        if h is None:
+            return {"user_id": user_id, "rows": rows}
+        seen = set(h["app"].tolist())
+        sim = getattr(self, "_tagsim", None) or TagSim(self)
+        self._tagsim = sim
+        for kind, i, x in self.anchors(user_id):
+            apps = [a for a in self.bundle.neighbors(x) if a not in seen and a in self.games.index][:k]
+            src = ["ease"] * len(apps)
+            if len(apps) < k:
+                v = sim.vector(x)
+                if v is not None:
+                    for j in np.argsort(-v, kind="stable"):
+                        if v[j] <= 0 or len(apps) >= k:
+                            break
+                        a = int(self.bundle.item_app[j])
+                        if a != x and a not in seen and a not in apps:
+                            apps.append(a)
+                            src.append("cb-tags")
+            g = self.games.loc[x] if x in self.games.index else None
+            rows.append({"kind": kind, "anchor": {"app_id": x, "title": g.title if g is not None else str(x),
+                                                  "hours": round(float(h["hours"][i]), 1), "date": str(h["date"][i]),
+                                                  "indexed": bool(g.indexed) if g is not None else False},
+                         "items": self._rows(apps, src)})
+        return {"user_id": user_id, "rows": rows}
 
     def tag_scores(self, tags: list[str]) -> tuple[np.ndarray | None, list[str]]:
         """Cosine of a TF-IDF query of the given tags against every game (rows = item_idx) and the unknown tags."""

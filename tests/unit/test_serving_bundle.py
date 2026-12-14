@@ -43,8 +43,20 @@ def write_bundle(root):
                        root / f"topk/{m}.parquet")
         models[m] = {"label": m.upper(), "group": "legacy" if m == "als_spark" else "hybrid", "order": i,
                      "default": m == "h1", "file": f"topk/{m}.parquet", "description": m}
+    # user 7 history (newest first): 100 played 500 h (positive), 103 recent positive, 104 recent negative
+    pq.write_table(pa.table({"user_id": pa.array([7, 7, 7, 3], pa.int64()), "app_id": pa.array([104, 103, 100, 102], pa.int32()),
+                             "date": ["2022-10-20", "2022-10-10", "2021-01-01", "2022-05-05"],
+                             "is_recommended": [False, True, True, True], "hours": pa.array([900.0, 3.0, 500.0, 1.0], pa.float32())}),
+                   root / "history.parquet")
+    # EASE neighbours: 100 -> 103 (already reviewed), 101, 105; 103 -> 102; 900 (cold) has none
+    nb = [(100, 103, 1), (100, 101, 2), (100, 105, 3), (103, 102, 1)]
+    pq.write_table(pa.table({"app_id": pa.array([r[0] for r in nb], pa.int32()),
+                             "neighbor_app_id": pa.array([r[1] for r in nb], pa.int32()),
+                             "rank": pa.array([r[2] for r in nb], pa.int16()), "score": [0.5] * len(nb)}),
+                   root / "item_neighbors.parquet")
+    files = {f: {} for f in ("history.parquet", "item_neighbors.parquet")}
     (root / "manifest.json").write_text(json.dumps({"version": "v4.1", "run_id": "srv-test", "k": 3,
-                                                    "default_model": "h1", "models": models}))
+                                                    "default_model": "h1", "models": models, "files": files}))
     return root
 
 
@@ -127,3 +139,31 @@ def test_open_demo_prefers_the_bundle(tmp_path):
 
     d = open_demo(None, None, k=3, serving_dir=write_bundle(tmp_path / "b"))
     assert isinstance(d, ServingDemo) and d.default_model == "h1"
+
+
+def test_history_newest_first_and_by_hours(sd):
+    h = sd.history(7)
+    assert [i["app_id"] for i in h["items"]] == [104, 103, 100] and h["stats"]["games"] == 3
+    assert h["stats"]["hours"] == 1403.0 and h["stats"]["positive"] == 2
+    assert [i["app_id"] for i in sd.history(7, sort="hours")["items"]] == [104, 100, 103]
+    assert sd.history(999)["items"] == [] and sd.history(999)["known"] is False
+
+
+def test_because_most_played_positive_and_recent_positive(sd):
+    rows = sd.because(7, k=3)["rows"]
+    assert [(r["kind"], r["anchor"]["app_id"]) for r in rows] == [("most_played", 100), ("recent_positive", 103)]
+    # 100 played 500 h (the 900 h game 104 was reviewed negatively); neighbour 103 is already in the history
+    assert [i["app_id"] for i in rows[0]["items"]][:2] == [101, 105]
+    assert [i["source"] for i in rows[0]["items"]][:2] == ["ease", "ease"]
+    assert 102 in [i["app_id"] for i in rows[1]["items"]]
+    assert sd.because(999)["rows"] == []
+
+
+def test_because_cold_anchor_uses_tags(tmp_path):
+    root = write_bundle(tmp_path / "b")
+    pq.write_table(pa.table({"user_id": pa.array([7], pa.int64()), "app_id": pa.array([900], pa.int32()),
+                             "date": ["2022-10-01"], "is_recommended": [True], "hours": pa.array([5.0], pa.float32())}),
+                   root / "history.parquet")
+    row = ServingDemo(root, k=3).because(7)["rows"][0]
+    assert row["anchor"]["indexed"] is False and [i["app_id"] for i in row["items"]] == [101]
+    assert row["items"][0]["source"] == "cb-tags"
