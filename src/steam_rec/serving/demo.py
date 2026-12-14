@@ -1,5 +1,9 @@
 """Offline demo: precomputed top-K for known users, content/popularity fallback for new users.
 
+Since the serving bundle v4.1 (scripts/demo/fetch_serving.py -> data/serving/v4.1/), `open_demo` returns a
+serving.bundle.ServingDemo over it (every system of the manifest, loaded lazily). The `Demo` class below is the
+pre-bundle path (deprecated), used only when data/serving/v4.1/ is absent.
+
 No Spark and no Colab: artifacts are pulled once from the lake (SILO or local) into data/cache/<run_id>/ and read
 with pyarrow/numpy.
 
@@ -217,6 +221,16 @@ class Demo:
         unknown = [t for t, n in zip(tags, norm, strict=True) if n not in self.tag_vocab]
         return {"mode": "cold-start:tags", "unknown_tags": unknown,
                 "items": self._rows(top, [float(score[i]) for i in top], "cb-tags")}
+
+
+def open_demo(cfg: Config, store: Store, run_id: str | None = None, k: int = 10, serving_dir: Path | None = None):
+    """ServingDemo over the serving bundle v4.1 when present, otherwise the deprecated v2 + data/replay Demo."""
+    from steam_rec.serving.bundle import SERVING_DIR, ServingDemo, has_bundle
+
+    sd = Path(serving_dir or SERVING_DIR)
+    if has_bundle(sd):
+        return ServingDemo(sd, k=k)
+    return Demo(cfg, store, run_id, k)
 
 
 def pretty(res: dict) -> str:
