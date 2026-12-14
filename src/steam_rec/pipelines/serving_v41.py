@@ -241,8 +241,8 @@ def run_v4_serving(ctx: Ctx) -> dict:
                    compression="zstd")
     cat_cols = [c for c in ("app_id", "item_idx", "title", "rating", "positive_ratio", "price_final", "tags",
                             "genres", "categories", "indexed", "avail") if c in cat.columns]
-    if "avail" in cat.columns:
-        cat["avail"] = pd.to_datetime(cat["avail"]).dt.date
+    if "avail" in cat.columns:   # ISO date string, null for indexed games (no NaT in an object column)
+        cat["avail"] = pd.to_datetime(cat["avail"]).dt.strftime("%Y-%m-%d")
     pq.write_table(pa.Table.from_pandas(cat[cat_cols], preserve_index=False), out / "catalog.parquet",
                    compression="zstd")
 
