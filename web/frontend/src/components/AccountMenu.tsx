@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronDown, CircleUserRound } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { logout } from "@/app/actions";
@@ -32,11 +33,9 @@ export function AccountMenu({ userId }: { userId: number }) {
         onClick={() => setOpen((o) => !o)}
         className="flex items-center gap-2 rounded bg-surface px-3 py-1 text-sm text-muted hover:text-text"
       >
-        <span className="grid h-5 w-5 place-items-center rounded-[2px] bg-accent text-[11px] font-semibold text-white">
-          {String(userId).slice(-2)}
-        </span>
+        <CircleUserRound aria-hidden className="h-5 w-5 text-link" strokeWidth={1.75} />
         user_id <span className="font-mono text-text">{userId}</span>
-        <span className="text-[10px]">▼</span>
+        <ChevronDown aria-hidden className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
         <div role="menu" className="absolute right-0 z-30 mt-1 w-56 overflow-hidden rounded-[2px] bg-[#3d4450] py-1 shadow-[0_6px_18px_rgba(0,0,0,0.5)]">
