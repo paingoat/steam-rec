@@ -52,6 +52,10 @@ Trong network, gọi nhau bằng **tên service** (hostname). Cổng ra host lu�
 Quy ước cho streaming:
 
 - Topic: `steam.reviews` (3 partition, key = `user_id`). Chi tiết message: `docs/streaming-kafka.md` mục 7.
+- Topic: `steam.web.events` (1 partition, key = `user_id`): event "I just played this" của web demo, đọc bởi
+  consumer re-rank trong `web-backend` (`web/backend/rerank.py`, group `web-rerank-*`). Tách khỏi `steam.reviews`
+  để hit-rate tham chiếu của replay không đổi. Web-backend nối Kafka qua `STEAM_REC_KAFKA` (`kafka:9092` trên
+  `steam-rec-net`, `127.0.0.1:9094` từ host).
 - Kafka trong network: `kafka:9092`. Từ host: `127.0.0.1:9094`. Cấu hình listener mẫu cho image `apache/kafka`:
 
 ```yaml

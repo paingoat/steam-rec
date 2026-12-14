@@ -23,7 +23,10 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
-TOPK = "data/replay/topk_stream.parquet"
+# serving bundle v4.1 (scripts/demo/fetch_serving.py): one file per system in topk/, each with a `model` column, so
+# Spark reads the whole directory; older layout (fetch_stream.py): one long file
+SERVING_TOPK = "data/serving/v4.1/topk"
+TOPK = SERVING_TOPK if os.path.isdir(SERVING_TOPK) else "data/replay/topk_stream.parquet"
 OUT = "data/stream"
 TOPIC = "steam.reviews"
 
@@ -49,9 +52,12 @@ def build_spark(master: str, driver_memory: str) -> SparkSession:
     return b.getOrCreate()
 
 
-def load_user_recs(spark: SparkSession, path: str) -> DataFrame:
-    """One row per (user_id, model) with that model's top-20 as an array: 400k rows instead of 8M."""
+def load_user_recs(spark: SparkSession, path: str, models: list[str] | None = None) -> DataFrame:
+    """One row per (user_id, model) with that model's top-20 as an array (100k rows per model instead of 2M).
+    models: keep only these systems (default: every system in the files)."""
     topk = spark.read.parquet(path).select("user_id", "model", "app_id")
+    if models:
+        topk = topk.filter(F.col("model").isin(models))
     return topk.groupBy("user_id", "model").agg(F.collect_list("app_id").alias("recs"))
 
 
@@ -111,7 +117,9 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--once", action="store_true", help="process everything in the topic, then stop")
     ap.add_argument("--bootstrap", default=os.environ.get("KAFKA_BOOTSTRAP", "kafka:9092"))
     ap.add_argument("--topic", default=TOPIC)
-    ap.add_argument("--topk", default=TOPK)
+    ap.add_argument("--topk", default=TOPK, help="top-K directory (serving bundle) or file")
+    ap.add_argument("--models", default=os.environ.get("STREAM_MODELS", ""),
+                    help="comma-separated systems to track (default: all in --topk)")
     ap.add_argument("--out", default=OUT)
     ap.add_argument("--max-offsets", type=int, default=50_000, help="max Kafka records per micro-batch")
     ap.add_argument("--master", default=os.environ.get("SPARK_MASTER", "local[2]"))
@@ -120,7 +128,8 @@ def main(argv: list[str] | None = None) -> None:
 
     spark = build_spark(args.master, args.driver_memory)
     spark.sparkContext.setLogLevel("WARN")
-    user_recs = load_user_recs(spark, args.topk).cache()
+    models = [m for m in args.models.split(",") if m.strip()] or None
+    user_recs = load_user_recs(spark, args.topk, models).cache()
     print(f"top-k: {user_recs.count():,} (user, model) rows", flush=True)
 
     kafka = (spark.readStream.format("kafka")

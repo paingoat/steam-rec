@@ -39,7 +39,8 @@ services:
       start_period: 20s
     restart: unless-stopped
 
-  # One-shot: create topic steam.reviews (3 partitions, key = user_id). Idempotent.
+  # One-shot: create topics steam.reviews (replay, 3 partitions, key = user_id) and steam.web.events (events of the web
+  # demo for rule-based re-ranking; separate so they never touch the replay hit-rate). Idempotent.
   kafka-init:
     image: apache/kafka:4.1.0
     container_name: steam-rec-kafka-init
@@ -48,14 +49,13 @@ services:
         condition: service_healthy
     environment:
       KAFKA_HEAP_OPTS: -Xmx128m
+    entrypoint: ["/bin/sh", "-c"]
     command:
-      - /opt/kafka/bin/kafka-topics.sh
-      - --bootstrap-server=kafka:9092
-      - --create
-      - --if-not-exists
-      - --topic=${KAFKA_TOPIC:-steam.reviews}
-      - --partitions=${KAFKA_PARTITIONS:-3}
-      - --replication-factor=1
+      - >-
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server=kafka:9092 --create --if-not-exists
+        --topic=${KAFKA_TOPIC:-steam.reviews} --partitions=${KAFKA_PARTITIONS:-3} --replication-factor=1 &&
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server=kafka:9092 --create --if-not-exists
+        --topic=${KAFKA_WEB_TOPIC:-steam.web.events} --partitions=1 --replication-factor=1
     mem_limit: 256m
     memswap_limit: 256m
     restart: "no"

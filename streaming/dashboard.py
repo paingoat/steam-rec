@@ -19,8 +19,11 @@ import pyarrow.dataset as ds
 import streamlit as st
 
 STREAM = Path("data/stream")
-CATALOG = Path("data/replay/catalog.parquet")
-MANIFEST = Path("data/replay/stream_manifest.json")
+CATALOG = (Path("data/serving/v4.1/catalog.parquet") if Path("data/serving/v4.1/catalog.parquet").exists()
+           else Path("data/replay/catalog.parquet"))
+# serving bundle v4.1 when fetched (scripts/demo/fetch_serving.py), else the older data/replay layout
+SERVING_MANIFEST = Path("data/serving/v4.1/manifest.json")
+MANIFEST = SERVING_MANIFEST if SERVING_MANIFEST.exists() else Path("data/replay/stream_manifest.json")
 
 # Categorical slots in validated order (dataviz validator, light: worst adjacent CVD dE 9.1, normal-vision 19.9).
 # The model set comes from the manifest (v3: 4 models, v4.1: 5); a model's slot is fixed within its set, so its color
@@ -30,6 +33,7 @@ OTHER = "#9c9a92"
 SETS = [["sasrec", "ease", "h1", "pop_recent_ext", "h1_new_hot"],   # v4.1: h1 = v4.1 default, h1_new_hot = option C
         ["sasrec", "ease", "als", "pop_recent"]]                    # v3
 HIGHLIGHT = ["h1", "h1_new_hot"]   # the v4.1 production candidates: drawn thicker
+DEFAULT_SHOWN = SETS[0] + ["als_spark"]   # serving bundle v4.1 has 15 systems: the chart shows these by default
 
 
 def model_order(names) -> list[str]:
@@ -99,10 +103,11 @@ def hot_section(hot: pd.DataFrame, days: int, top_n: int) -> None:
         st.dataframe(g[["game", "app_id", "positives", "reviews", "positive %"]], hide_index=True)
 
 
-def hitrate_section(hr: pd.DataFrame) -> None:
+def hitrate_section(hr: pd.DataFrame, shown: list[str] | None = None) -> None:
     ref = reference()["models"]
     order = model_order(ref)
-    weekly = hr.groupby(["week", "model"], as_index=False)[["events", "hits"]].sum()
+    chart_order = [m for m in order if not shown or m in shown]
+    weekly = hr[hr["model"].isin(chart_order)].groupby(["week", "model"], as_index=False)[["events", "hits"]].sum()
     weekly["hit_rate"] = weekly["hits"] / weekly["events"]
     weekly["week"] = pd.to_datetime(weekly["week"])
 
@@ -113,7 +118,7 @@ def hitrate_section(hr: pd.DataFrame) -> None:
     base = alt.Chart(weekly).encode(
         x=alt.X("week:T", title="Tuần", axis=alt.Axis(format="%d/%m")),
         y=alt.Y("hit_rate:Q", title="Hit-rate", axis=alt.Axis(format=".2f")),
-        color=alt.Color("model:N", scale=model_scale(order), title="Mô hình", sort=order),
+        color=alt.Color("model:N", scale=model_scale(chart_order), title="Mô hình", sort=chart_order),
     )
     lines = base.mark_line().encode(strokeWidth=alt.condition(
         alt.FieldOneOfPredicate(field="model", oneOf=HIGHLIGHT), alt.value(3.5), alt.value(2)))
@@ -168,6 +173,12 @@ def main() -> None:
         refresh = st.slider("Làm mới (giây)", 2, 30, 5)
         days = st.selectbox("Cửa sổ 'đang hot' (ngày)", [1, 3, 7], index=1)
         top_n = st.slider("Số game hot", 5, 20, 10)
+        try:
+            names = model_order(reference()["models"])
+        except (OSError, KeyError, ValueError):
+            names = []
+        shown = st.multiselect("Mô hình trên biểu đồ hit-rate", names,
+                               default=[m for m in DEFAULT_SHOWN if m in names] or names)
 
     @st.fragment(run_every=refresh)
     def live() -> None:
@@ -177,7 +188,7 @@ def main() -> None:
             return
         kpis(metrics)
         hot_section(hot, days, top_n)
-        hitrate_section(hr)
+        hitrate_section(hr, shown)
         speed_section(metrics)
 
     live()
