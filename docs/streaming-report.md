@@ -1,7 +1,7 @@
 # Báo cáo nhánh streaming (Kafka + Spark Structured Streaming)
 
 Đặc tả và dữ liệu: [`streaming-kafka.md`](streaming-kafka.md). Cách chạy: [`streaming/README.md`](../streaming/README.md).
-Dữ liệu hiện hành là top-20 của 5 hệ v4.1 (mục 2). Benchmark (mục 3) và ảnh dashboard đo ngày 10/12/2026 với bộ v3
+Dữ liệu hiện hành là serving bundle v4.1: top-20 của 15 hệ (mục 2, chạy lại 14/12). Benchmark (mục 3) và ảnh dashboard đo ngày 10/12/2026 với bộ v3
 (4 mô hình) trên laptop Windows 11 (Docker Desktop, 12 luồng, 8 GB RAM cho Docker).
 
 ## 1. Kiến trúc
@@ -19,7 +19,7 @@ data/replay/replay_test.parquet ──► producer.py ──► Kafka topic stea
 | Kafka (KRaft) + Kafka UI | `infra/stream/docker-compose.yml` | 1 broker, heap 512 MB, topic `steam.reviews` 3 partition do `kafka-init` tạo |
 | Producer | `streaming/producer.py` | phát theo thứ tự `date`, `--rate` sự kiện/giây, idempotent (`acks=all`) |
 | Stream job | `streaming/stream_job.py` | container `stream-job` (profile `job`), Spark `local[2]`, driver 2 GB, micro-batch ≤ 50.000 message |
-| Kiểm tra đáp án | `streaming/check_reference.py` | so với `stream_manifest.json["reference_hit_rate"]`, exit 1 nếu lệch |
+| Kiểm tra đáp án | `streaming/check_reference.py` | so với `manifest.json["reference_hit_rate"]` của bundle (cũ: `stream_manifest.json`), exit 1 nếu lệch |
 | Dashboard | `streaming/dashboard.py` | Streamlit, tự làm mới 5 s, tên game từ `catalog.parquet` |
 | Benchmark | `streaming/benchmark.py` | topic riêng `steam.bench`, lấy mẫu `docker stats` |
 
@@ -36,10 +36,27 @@ data/replay/replay_test.parquet ──► producer.py ──► Kafka topic stea
 
 **Exactly-once:** checkpoint của Spark lưu offset Kafka của từng batch. Batch bị chạy lại sau khi crash sẽ ghi đè đúng
 thư mục `batch_id` của nó (mode `overwrite`) thay vì ghi thêm, nên cộng các bảng không bao giờ đếm trùng. Hit-rate
-join luồng với bảng tĩnh `(user_id, model) → mảng top-20` (500.000 dòng với v4.1, 400.000 với v3; cache trong RAM)
+join luồng với bảng tĩnh `(user_id, model) → mảng top-20` (1.500.000 dòng với bundle 15 hệ, 500.000 với 5 hệ v4.1,
+400.000 với v3; cache trong RAM)
 rồi `array_contains`.
 
 ## 2. Đúng: hit-rate khớp đáp án (v4.1)
+
+**Serving bundle v4.1, 15 hệ (14/12/2026)** (Ubuntu 26.04, Docker native, không bật `kafka-ui`): `stream_job` đọc
+thư mục `data/serving/v4.1/topk/` (15 file, 1.500.000 dòng `(user, model)`), topic xoá và tạo lại bằng `kafka-init`
+(kèm topic mới `steam.web.events`).
+
+| Bước | Kết quả |
+|---|---|
+| Producer `--rate 0` | 2.284.830 message trong 16,7 s (136.753 msg/s), 0 lỗi |
+| `stream_job --once` | 46 micro-batch, khoảng 45 s xử lý (50.000 review/s; trung vị 80.000 review/s mỗi batch), tổng 1 phút 7 s kể cả khởi động Spark |
+| `check_reference.py` | **exact match** cho cả 15 hệ và mọi tuần; 5 hệ cũ ra đúng số hit của 11/12 |
+
+Hit-rate của 15 hệ: `docs/streaming-kafka.md` mục 4. Re-ranking theo rule của web (`steam.web.events`) không đi qua
+topic này nên không ảnh hưởng hit-rate.
+
+### Lần chạy 11/12/2026 (5 hệ)
+
 
 Top-20 của 5 hệ v4.1, 100k user (view `full` của benchmark v4), chụp ngày 01/11/2022. Đáp án
 (`docs/streaming-kafka.md`, mục 4) do `scripts/demo/verify_stream.py` tính trên file replay.

@@ -67,8 +67,9 @@ dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute t
   Không cần Colab/MinIO/Drive/token. `stream_job` đọc thư mục `topk/` (`--models` để chọn hệ).
 - **Không** dùng top-K của bundle v2 cũ (`data/lake/artifacts/<run>/topk`) cho hit-rate (che cả review giai đoạn test
   nên luôn bằng 0). `data/serving/v4.1/topk/` thì đúng (chỉ mask lịch sử trước 01/11/2022).
-- Tiêu chí đúng: phát lại hết replay thì hit-rate mỗi hệ khớp `stream_manifest.json["reference_hit_rate"]`
-  (v4.1, từ 11/12: SASRec 0.1638, EASE 0.1269, H1 0.1692, pop_recent_ext 0.1165, H1_new_hot 0.1974).
+- Tiêu chí đúng: phát lại hết replay thì hit-rate mỗi hệ khớp `data/serving/v4.1/manifest.json["reference_hit_rate"]`
+  (bundle 14/12, 15 hệ, đã E2E exact match: H1_new_hot 0.1974, H1 0.1692, SASRec 0.1638, EASE 0.1269, pop_recent_ext
+  0.1165, ALS Spark 0.1040, ... bảng đủ ở `docs/streaming-kafka.md` mục 4).
 - Top-K do stage `v4-serving` xuất (`VER=v4 PHASES=v4.serving COLAB_GPU=cpu COLAB_HIGHMEM=1 scripts/colab/overnight.sh`),
   rồi `scripts/demo/verify_serving.py` → `publish_serving.py`. Topic `steam.web.events` chỉ dành cho web (re-rank),
   không đưa vào hit-rate.

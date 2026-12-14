@@ -135,6 +135,27 @@ Phát lại toàn bộ replay (1.969.179 review tích cực, trong đó 153.695 
 | `pop_recent_ext` | 17.903 | 8.253 | 153.695 | **0.1165** |
 | `h1_new_hot` | 30.337 | 5.154 | 153.695 | **0.1974** |
 
+Từ serving bundle v4.1 (14/12, `data/serving/v4.1/manifest.json["reference_hit_rate"]`, 15 hệ), 5 hệ trên giữ
+**đúng từng hit**; 10 hệ thêm vào (cùng 100k user, cùng 153.695 sự kiện), xếp theo hit-rate:
+
+| Hệ | Nhóm | Hit | trong đó game lạnh | Sự kiện được tính | **Hit-rate** | ndcg@20 full offline |
+|---|---|---|---|---|---|---|
+| `two_tower_cold_fx` | content | 18.544 | 200 | 153.695 | **0.1207** | 0.0574 |
+| `two_tower` | collaborative | 18.077 | 379 | 153.695 | **0.1176** | 0.0574 |
+| `two_tower_cold` | content | 17.358 | 69 | 153.695 | **0.1129** | 0.0536 |
+| `ials` | collaborative | 16.215 | 0 | 153.695 | **0.1055** | 0.0508 |
+| `als_spark` | legacy | 15.988 | 0 | 153.695 | **0.1040** | 0.0498 |
+| `pop_recent` | popularity | 15.778 | 0 | 153.695 | **0.1027** | 0.0646 |
+| `popularity_all` | legacy | 6.914 | 0 | 153.695 | **0.0450** | 0.0202 |
+| `cb_tfidf` | legacy | 5.616 | 0 | 153.695 | **0.0365** | 0.0174 |
+| `cb_ext` | content | 4.492 | 601 | 153.695 | **0.0292** | 0.0141 |
+| `cb_emb_ext` | content | 4.022 | 516 | 153.695 | **0.0262** | 0.0123 |
+
+Nhận xét: thứ tự online gần như theo offline (ndcg full); ngoại lệ là `pop_recent` (offline 0.0646, trên iALS và ALS)
+xuống dưới iALS/ALS khi phát lại (giả thuyết: list phổ biến đóng băng ngày 01/11 cũ dần qua 2 tháng; chưa kiểm chứng). Spark ALS (0.1040) ngang
+iALS (0.1055); ba baseline legacy chỉ chấm game trong index nên không có hit game lạnh. Các model content gợi ý được game mới nhưng hit-rate thấp (0.026–0.029),
+đúng như benchmark v4 (content yếu với game lạnh).
+
 Theo tuần (hit-rate):
 
 | Tuần (thứ Hai) | Sự kiện được tính | sasrec | ease | h1 | pop_recent_ext | h1_new_hot |
@@ -160,7 +181,7 @@ Nhận xét để đưa vào báo cáo:
 - Tuần 21/11 (Steam Autumn Sale): lượng review gấp khoảng 4 lần. SASRec tăng (0.184), EASE giảm (0.108).
 
 Tự kiểm tra: `streaming/check_reference.py` đọc kết quả của stream job, so với
-`stream_manifest.json["reference_hit_rate"]["models"][m]["hits"]` và `["covered_positive_rows"]`. Kết quả phải khớp
+`manifest.json["reference_hit_rate"]["models"][m]["hits"]` của bundle (hoặc `stream_manifest.json` cũ) và `["covered_positive_rows"]`. Kết quả phải khớp
 **tuyệt đối** khi phát lại hết replay một lần. Nếu lệch: đã đếm trùng (checkpoint sai) hoặc mất sự kiện.
 
 ## 5. Thành phần đã có
