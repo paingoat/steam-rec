@@ -251,7 +251,7 @@ def run_v4_serving(ctx: Ctx) -> dict:
             rel = p.relative_to(out).as_posix()
             files[rel] = {"sha256": sha256_file(p), "bytes": p.stat().st_size}
     t_test = ctx.cfg.split.t_test
-    default = next(m for m in models if models[m]["default"])
+    default = next((m for m in models if models[m]["default"]), next(iter(models)))   # DRY runs may lack h1
     man = {"version": VERSION, "run_id": ctx.run_id, "git_commit": git_commit(), "k": v4.K, "cutoff": t_test,
            "protocol": (f"B: fit on train+val (< {t_test}), mask = items reviewed before {t_test}, top-{v4.K} over "
                         f"the extended catalog (games available before {t_test}) for the {len(users)} users of the "
