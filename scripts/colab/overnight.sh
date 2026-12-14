@@ -158,13 +158,32 @@ finish_stream_v4() {  # v4.1 top-K for the Kafka branch (verify_stream.py, publi
   sleep 5; vm_alive && handoff "⚠️ session still listed after stop" || handoff "🏁 v4.1 stream export done, VM stopped: $D"
 }
 
-finish_v4() {  # report + metrics + validation hybrids, then stop the VM
+download_v4_report() {  # report + metrics + validation hybrids (+ legacy fit info when present)
   local A="/content/work/lake/artifacts/$RID/v4"
   mkdir -p reports/v4
   c download -s "$COLAB_SESS" "$A/report/benchmark_v4.md" reports/benchmark_v4.md < /dev/null >> "$OVL" 2>&1
   for f in report/metrics.json hybrid_val.json rescore.json inputs/meta.json weights/sasrec_B.json; do
     c download -s "$COLAB_SESS" "$A/$f" "reports/v4/$(basename "$f")" < /dev/null >> "$OVL" 2>&1 || handoff "⚠️ download $f failed"
   done
+  for m in popularity_all cb_tfidf als_spark; do   # v4-legacy (protocol B, v3 gate)
+    c download -s "$COLAB_SESS" "$A/fit/${m}_B.json" "reports/v4/legacy_${m}_B.json" < /dev/null >> "$OVL" 2>&1 || true
+  done
+}
+
+finish_serving() {  # serving bundle v4.1 (scripts/demo/verify_serving.py, publish_serving.py), then stop the VM
+  local A="/content/work/lake/artifacts/$RID/serving_v41" D="data/inbox/serving/$RID-v41"
+  mkdir -p "$D/topk"
+  c download -s "$COLAB_SESS" "$A/manifest.json" "$D/manifest.json" < /dev/null >> "$OVL" 2>&1 ||
+    { handoff "⚠️ download serving manifest failed"; return 1; }
+  for f in $(python3 -c 'import json,sys;print(" ".join(json.load(open(sys.argv[1]))["files"]))' "$D/manifest.json"); do
+    c download -s "$COLAB_SESS" "$A/$f" "$D/$f" < /dev/null >> "$OVL" 2>&1 || handoff "⚠️ download $f failed"
+  done
+  c stop -s "$COLAB_SESS" < /dev/null >> "$OVL" 2>&1
+  sleep 5; vm_alive && handoff "⚠️ session still listed after stop" || handoff "🏁 serving v4.1 export done, VM stopped: $D"
+}
+
+finish_v4() {  # report + metrics + validation hybrids, then stop the VM
+  download_v4_report
   c stop -s "$COLAB_SESS" < /dev/null >> "$OVL" 2>&1
   sleep 5; vm_alive && handoff "⚠️ session still listed after stop" || handoff "🏁 v4 done, VM stopped. Report: reports/benchmark_v4.md"
 }
@@ -203,6 +222,14 @@ for ph in ${PHASES:-$ALL}; do
     # Kafka export of the v4.1 systems (not in V4ALL / V4B; CPU is enough): PHASES=v4.stream COLAB_GPU=cpu
     v4.stream) run_phase "$ph" 2400 1 STAGES=v4-stream STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" &&
               finish_stream_v4 ;;
+    # serving bundle v4.1 (not in V4ALL / V4B; CPU high-mem): PHASES="v4.dry3 v4.legacy v4.report3 v4.serving"
+    v4.dry3) run_phase "$ph" 3600 1 STAGES=v4-legacy,v4-report,v4-serving STEAM_REC_V4_DRY=1 \
+              FORCE_STAGES=v4-report,v4-serving MODELS=popularity_all,cb_tfidf SCALE=full RUN_ID="$RID" ;;
+    v4.legacy) run_phase "$ph" 5400 1 STAGES=v4-legacy STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" ;;
+    v4.report3) run_phase "$ph" 3600 1 STAGES=v4-report FORCE_STAGES=v4-report STEAM_REC_V4_DRY=0 SCALE=full \
+              RUN_ID="$RID" && download_v4_report ;;
+    v4.serving) run_phase "$ph" 2400 1 STAGES=v4-serving STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" &&
+              finish_serving ;;
     v4.targets|v4.rescore) run_phase "$ph" 3600 1 STAGES="v4-${ph#v4.}" STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" ;;
     v4.fit.*) m=${ph#v4.fit.}; run_phase "$ph" 5400 1 STAGES=v4-fit MODELS="$m" STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" ;;
     v4.report) run_phase "$ph" 3600 1 STAGES=v4-report STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" && finish_v4 ;;
