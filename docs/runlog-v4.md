@@ -193,3 +193,11 @@ B phải ra ndcg của report). Nhánh `feat/because-you-played`, profile `quan`
 | 21:11 | VM | xong | CPU high-mem có ngay lượt đầu. Số dư 152,57 CU. |
 | 21:13 | Drive | 2FA | Google đòi xác minh 2 bước (số 37 trên điện thoại); chủ dự án bấm, OAuth xong. `drivemount.sh enter` báo "mount failed" nhưng orchestrator kiểm tra lại thấy Drive đã mount. |
 | 21:18 | v4.serving | đang chạy | Khôi phục lake, dựng 15 hệ, history, EASE B (CPU) + gate. 152,55 CU, 0,26 CU/giờ. |
+| 21:20 | v4.serving | thử lại | Client `colab exec` lúc 21:18:50 lỗi kết nối và treo, kernel vẫn IDLE. Kill đúng PID client; orchestrator thử lại, 21:21:57 kernel BUSY với `run_stage.py`. |
+| 21:28 | v4.serving | đang chạy | Kernel BUSY (`run_stage.py` từ 21:21:57, đang khôi phục lake/artifact từ Drive). 152,51 CU, 0,26 CU/giờ. |
+| 21:37 | v4.serving | đang chạy | 15 hệ dựng lại; history 21 s; Gram EASE 35 s (RAM 14,9 GB); đang nghịch đảo ma trận (λ = 300). 152,47 CU. |
+| 21:48 | v4.serving | đang chạy | Vẫn đang nghịch đảo Gram EASE trên CPU (từ 21:36, ~11 phút). Kernel BUSY. 152,42 CU. |
+| 21:51 | v4.serving | xong | Nghịch đảo Gram EASE trên CPU 13 phút (RAM đỉnh 40 GB). **Gate EASE khớp tuyệt đối**: warm ndcg@20 0,070268 = report. Hàng xóm 9 s. Bundle 65,6 MB. |
+| 21:53 | — | VM đã dừng | `sessions` trống. Tổng **0,17 CU** (152,57 → 152,40). 21 file cũ của bundle **giống hệt từng byte**, thêm `history.parquet` (1.368.817 dòng, 100k user) và `item_neighbors.parquet` (30.715 game × 50). |
+| 22:05 | verify, HF | xong | `verify_serving.py --expect` bản cũ: 15 hệ giữ đúng từng hit; publish lên HF `serving/v4.1/`, `fetch_serving.py` khớp SHA. |
+| 22:20 | web, đánh giá | xong | Chrome: 2 hàng "Because You Played" (4 thẻ/trang, mũi tên, chấm trang), menu tài khoản, `/history` (user 9754: 40 review, 16 tiêu cực). `because_eval`: hit-rate 0,0582 / 0,0572, gộp 0,1044 (H1 top-20 0,1692); 5.531 hit ngoài H1. |

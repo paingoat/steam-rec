@@ -144,6 +144,8 @@ Sau đó `verify_serving.py` (SHA, schema, user, hit-rate tham chiếu) → `pub
 | `catalog.parquet` | `app_id, item_idx (0..46.417, không gian mở rộng), title, rating, positive_ratio, price_final, tags, genres, categories, indexed, avail` |
 | `cb_x_tag.npz`, `cb_tag_idf.npy`, `cb_tag_vocab.json` | TF-IDF nhị phân của token tag (+ `g_<genre>`, `c_<category>`, chuẩn hoá như CB v2), IDF kiểu Spark, hàng L2; hàng = `item_idx` |
 | `popularity.parquet` | `app_id, pop_all` (review tích cực trước t_test), `pop_30d` (30 ngày trước t_test, cùng luật `pop_recent_ext`) |
+| `history.parquet` | `user_id, app_id, date (YYYY-MM-DD), is_recommended, hours`: mọi review (cả tiêu cực) của 100k user trước t_test, từ Silver `recommendations`, game thuộc catalog mở rộng; 1.368.817 dòng. Nguồn của trang lịch sử và của X trong "Because you played X" |
+| `item_neighbors.parquet` | `app_id, neighbor_app_id, rank (1..50), score`: 50 hàng xóm tốt nhất theo trọng số EASE B[i, j] (protocol B, λ = 300, cùng model trong H1) của mỗi game trong index (30.715 game, 1.535.750 dòng). Gate: chấm lại view warm bằng B phải ra ndcg@20 EASE của report (0.070268, khớp). Manifest: mục `because` |
 
 Model legacy (`v4-legacy`, `src/steam_rec/pipelines/eval_v4_legacy.py`): `popularity_all` (đếm train+val), `cb_tfidf`
 (kNN TF-IDF v2 × lịch sử train+val), `als_spark` (Spark ALS refit train+val, cấu hình chọn ở v2). Cùng user, mask,

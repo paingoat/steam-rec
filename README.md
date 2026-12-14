@@ -167,6 +167,8 @@ Giao diện kiểu cửa hàng Steam, dùng chung `ServingDemo` (serving bundle 
   export bundle), và badge cho game mới ngoài index CF.
 - Trang game kèm game tương tự (cả game mới) và nút "I just played this": event đi qua Kafka `steam.web.events`, feed
   bỏ game vừa chơi và đẩy game cùng thể loại lên (re-rank theo rule, không phải inference).
+- Hai hàng "Because You Played X" kiểu Steam dưới top-20 (X = game chơi nhiều nhất và game review tích cực gần nhất,
+  gợi ý = hàng xóm EASE của X), và trang lịch sử chơi mở từ menu tài khoản ở góc trên bên phải.
 - Duyệt theo tag và genre, tìm game theo tên.
 - Trang About trình bày benchmark của 15 hệ và hit-rate online, đọc từ manifest.
 

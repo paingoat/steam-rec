@@ -68,6 +68,18 @@ API của backend (`web/backend/main.py`): `GET /api/models` (registry), `GET /a
 `web/backend/rerank.py`), `GET /api/games`, `/api/games/{id}`, `/api/games/{id}/similar`, `/api/tags`, `/api/genres`,
 `/api/health`.
 
+### "Because You Played X" và lịch sử chơi
+
+- `history.parquet` của bundle: review của user trước 01/11/2022 (có giờ chơi). Trang `/history` (menu tài khoản ở góc
+  trên bên phải → "View play history" / "Most played games") liệt kê theo ngày hoặc theo giờ chơi.
+- Dưới top-20 của Discover có 2 hàng kiểu Steam: X = game chơi nhiều giờ nhất (ưu tiên review tích cực) và X = review
+  tích cực gần nhất (khác game thứ nhất). Gợi ý = 12 hàng xóm EASE của X (`item_neighbors.parquet`), bỏ game user đã
+  review; X là game lạnh hoặc thiếu hàng xóm thì bù bằng tag (`source = cb-tags`). API: `GET /api/because/{user_id}`,
+  `GET /api/users/{user_id}/history?sort=recent|hours`; thư viện: `ServingDemo.because`, `ServingDemo.history`.
+- Đánh giá offline trên replay (`uv run python -m streaming.because_eval`, `reports/v4/because_eval.json`): hit-rate
+  hàng "chơi nhiều nhất" 0.0582, hàng "review tích cực gần nhất" 0.0572, gộp 2 hàng (≤ 24 game) 0.1044, so với top-20
+  H1 0.1692; 5.531 hit của 2 hàng không có trong top-20 H1.
+
 ### Re-ranking theo event mới (không phải model inference)
 
 Nút "I just played this" (👍/👎) trên trang game → `POST /api/events` → topic Kafka **`steam.web.events`** (tách khỏi
