@@ -1,6 +1,6 @@
 import Link from "next/link";
-import { logout } from "@/app/actions";
 import { getUserId } from "@/lib/session";
+import { AccountMenu } from "./AccountMenu";
 import { NavTabs } from "./NavTabs";
 import { SteamLogo } from "./SteamLogo";
 
@@ -15,14 +15,7 @@ export async function SiteHeader() {
           <Link href="/">
             <SteamLogo size="sm" />
           </Link>
-          <div className="flex items-center gap-3 text-sm">
-            <span className="rounded bg-surface px-3 py-1 text-muted">
-              user_id <span className="font-mono text-text">{userId}</span>
-            </span>
-            <form action={logout}>
-              <button className="text-muted hover:text-text">Sign out</button>
-            </form>
-          </div>
+          <AccountMenu userId={userId} />
         </div>
       </div>
       <div className="border-b border-border bg-nav">

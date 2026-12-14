@@ -178,6 +178,116 @@ def _popularity(d: v4.V4Data, cutoff: int) -> pd.DataFrame:
                          "pop_30d": pop_30.astype(np.float32)})
 
 
+# ------------------------------------------------------------------ "Because you played X" + play history
+N_NEIGHBORS = 50          # EASE neighbours kept per indexed game (the web shows ~12 after masking the history)
+EASE_GATE_TOL = 5e-4      # CPU fp64 inversion vs the GPU fit of the report: ranking ties may differ slightly
+
+
+def history_frame(ctx: Ctx, users: np.ndarray, apps: set[int]) -> pd.DataFrame:
+    """Every review of the bundle's users before t_test (Silver: positives and negatives, playtime hours), games of
+    the extended catalog only. Source of the history page and of X (most played / latest positive)."""
+    from pyspark.sql import functions as F
+
+    t_test = ctx.cfg.split.t_test
+    u = ctx.spark.createDataFrame(pd.DataFrame({"user_id": users.astype(np.int64)}))
+    rec = (ctx.read(ctx.silver("recommendations")).filter(F.col("date") < F.lit(t_test).cast("date"))
+           .join(F.broadcast(u), "user_id")
+           .select("user_id", "app_id", "date", "is_recommended", F.col("hours").cast("float").alias("hours")))
+    df = rec.toPandas()
+    df = df[df["app_id"].isin(apps)]
+    df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
+    return df.sort_values(["user_id", "date", "app_id"], ascending=[True, False, True], kind="stable").reset_index(
+        drop=True)
+
+
+def ease_weights(d: v4.V4Data, lam: float) -> np.ndarray:
+    """EASE B (protocol B: train+val positives, binary), the item-item model inside H1. CPU fp64 inversion."""
+    from steam_rec.models import gpu_common as gc
+    from steam_rec.models.ease import weights_np
+
+    with phase("v4.serving.ease_gram"):
+        g = gc.gram(d.d3.fit["trainval"].Xb, None)
+    with phase("v4.serving.ease_inv", lam=lam):
+        b = weights_np(g, lam)
+    del g
+    return b
+
+
+def ease_gate(b: np.ndarray, d: v4.V4Data, sp: v4.Split, want: float, batch: int = 2048) -> dict:
+    """Re-score the warm view of the test split with B (mask = history before t_test): ndcg@K must equal the
+    report's EASE protocol-B warm value, so the neighbours come from the very model that was benchmarked."""
+    from steam_rec.evaluation import bootstrap as bs
+
+    xb = d.d3.fit["trainval"].Xb
+    rows, tg = sp.view("warm")
+    tops = []
+    for s in range(0, len(rows), batch):
+        r = rows[s:s + batch]
+        sc = np.asarray(xb[sp.users[r]] @ b, np.float32)
+        ms = [sp.masks[i] for i in r]
+        rr = np.concatenate([np.full((m < d.n_items).sum(), j) for j, m in enumerate(ms)]).astype(int)
+        cc = np.concatenate([m[m < d.n_items] for m in ms]).astype(int)
+        tops.append(v4._topk(sc, rr, cc, v4.K)[0])
+    got = float(bs.per_user(np.concatenate(tops), tg, v4.K)[f"ndcg@{v4.K}"].mean())
+    return {"warm_ndcg": round(got, 6), "report": want, "ok": abs(got - want) <= EASE_GATE_TOL}
+
+
+def neighbors_frame(b: np.ndarray, app_ids: np.ndarray, k: int = N_NEIGHBORS, chunk: int = 4096) -> pd.DataFrame:
+    """Top-k items j by B[i, j] for every indexed item i (score of j for a user who has only i): 'because you played i'.
+    Items with no positive weight are left out."""
+    n = b.shape[0]
+    src, dst, rank, score = [], [], [], []
+    for s in range(0, n, chunk):
+        blk = np.array(b[s:s + chunk], np.float32, copy=True)
+        blk[np.arange(len(blk)), np.arange(s, s + len(blk))] = -np.inf
+        kk = min(k, n - 1)
+        idx = np.argpartition(-blk, kk - 1, axis=1)[:, :kk]
+        val = np.take_along_axis(blk, idx, axis=1)
+        o = np.argsort(-val, axis=1, kind="stable")
+        idx, val = np.take_along_axis(idx, o, axis=1), np.take_along_axis(val, o, axis=1)
+        keep = val > 0
+        rr = np.repeat(np.arange(s, s + len(blk)), kk).reshape(len(blk), kk)
+        src.append(rr[keep])
+        dst.append(idx[keep])
+        score.append(val[keep])
+        rank.append(np.broadcast_to(np.arange(1, kk + 1), idx.shape)[keep])
+    src, dst = np.concatenate(src), np.concatenate(dst)
+    return pd.DataFrame({"app_id": app_ids[src].astype(np.int32), "neighbor_app_id": app_ids[dst].astype(np.int32),
+                         "rank": np.concatenate(rank).astype(np.int16), "score": np.concatenate(score).astype(np.float32)})
+
+
+def build_extras(ctx: Ctx, d: v4.V4Data, sp: v4.Split, users: np.ndarray, report: dict) -> tuple[dict, dict]:
+    """{name: DataFrame} for history.parquet and item_neighbors.parquet, plus manifest info. The neighbour table is
+    cached in the lake (v4/serving_extra/) so a re-run of the stage does not invert the Gram matrix again."""
+    from steam_rec.models.gpu_common import read_parquet
+
+    apps = set(d.items["app_id"].astype(int))
+    with phase("v4.serving.history"):
+        hist = history_frame(ctx, users, apps)
+    key = ctx.art(v4.NS, "serving_extra", "item_neighbors.parquet")
+    info_key = ctx.art(v4.NS, "serving_extra", "item_neighbors.json")
+    if ctx.store.exists(info_key):
+        nb, info = read_parquet(ctx, key), ctx.get_json(info_key)
+    else:
+        lam = float(ctx.get_json(ctx.art("v3", "selection", "ease.json"))["params"]["lam"])
+        b = ease_weights(d, lam)
+        info = {"model": "ease", "lam": lam, "protocol": "B (train+val)", "k": N_NEIGHBORS}
+        if "ease" in report:
+            info["gate"] = ease_gate(b, d, sp, report["ease"][f"warm_ndcg@{v4.K}"]["mean"])
+            LOG.info("v4 serving EASE gate: %s", info["gate"])
+            if not v4.DRY and not info["gate"]["ok"]:
+                raise RuntimeError(f"EASE weights do not reproduce the report: {info['gate']}")
+        with phase("v4.serving.neighbors"):
+            nb = neighbors_frame(b, d.items["app_id"].to_numpy()[:d.n_items])
+        del b
+        ctx.write(ctx.spark.createDataFrame(nb).coalesce(1), key)
+        ctx.put_json(info_key, info)
+    info = {**info, "rows": len(nb), "items": int(nb["app_id"].nunique())}
+    hinfo = {"rows": len(hist), "users": int(hist["user_id"].nunique()),
+             "positive_share": round(float(hist["is_recommended"].mean()), 4) if len(hist) else None}
+    return {"history.parquet": hist, "item_neighbors.parquet": nb}, {"history": hinfo, "item_neighbors": info}
+
+
 def run_v4_serving(ctx: Ctx) -> dict:
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -246,6 +356,11 @@ def run_v4_serving(ctx: Ctx) -> dict:
     pq.write_table(pa.Table.from_pandas(cat[cat_cols], preserve_index=False), out / "catalog.parquet",
                    compression="zstd")
 
+    with phase("v4.serving.extras"):
+        extras, extra_info = build_extras(ctx, d, sp, users, report)
+    for name, df in extras.items():
+        pq.write_table(pa.Table.from_pandas(df, preserve_index=False), out / name, compression="zstd")
+
     for p in sorted(out.rglob("*")):
         if p.is_file() and p.name != "manifest.json":
             rel = p.relative_to(out).as_posix()
@@ -258,6 +373,7 @@ def run_v4_serving(ctx: Ctx) -> dict:
                         "v4 full view (test)"),
            "n_users": len(users), "n_indexed_items": d.n_items, "n_ext_items": d.n_ext, "default_model": default,
            "groups": GROUP_ORDER, "models": models, "catalog_rows": len(cat), "cb_vocab": len(vocab),
+           "because": {"file": "item_neighbors.parquet", "history": "history.parquet", **extra_info},
            "files": files}
     (out / "manifest.json").write_text(json.dumps(man, indent=2, default=str), encoding="utf-8")
     LOG.info("v4 serving bundle: %d models, %d users, %.1f MB", len(models), len(users),

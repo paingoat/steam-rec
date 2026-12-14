@@ -23,9 +23,10 @@ NEXT_PUBLIC_API_URL=http://localhost:8000
 | Route | What | Data |
 |---|---|---|
 | `/login` | Sign in with a numeric `user_id` (cookie `uid`, no password); sample users of the current run | `GET /api/health` (`known_sample`) |
-| `/discover?model=<name>` | Feature [1]: the user's precomputed top-20 (serving bundle v4.1, default H1), model dropdown grouped by family (`ModelPicker`, list from `GET /api/models`) with description and metrics, `mode` badge, "New release" badge for games outside the CF index, popularity fallback notice, re-rank banner and ▲/▼ arrows after "I just played this" | `GET /api/models`, `GET /api/recommend/{user_id}` |
+| `/discover?model=<name>` | Feature [1]: the user's precomputed top-20 (serving bundle v4.1, default H1), model dropdown grouped by family (`ModelPicker`, list from `GET /api/models`) with description and metrics, `mode` badge, "New release" badge for games outside the CF index, popularity fallback notice, re-rank banner and ▲/▼ arrows after "I just played this"; below the top-20, two Steam-like "Because You Played X" carousels (`BecauseCarousel`) | `GET /api/models`, `GET /api/recommend/{user_id}`, `GET /api/because/{user_id}` |
 | `/game/[app_id]` | Game detail + **Similar Titles** (feature [2]: game tags + genres → cold-start over the extended catalog, game itself excluded) + "I just played this 👍 / didn't like it 👎" (event → Kafka → re-ranked feed) | `GET /api/games/{app_id}`, `GET /api/games/{app_id}/similar`, `POST /api/events` |
 | `/browse?tags=a,b` / `/browse?q=` | Top categories, Genres + tag filter sidebar (cold-start by tags), title search | `GET /api/tags`, `GET /api/genres`, `GET /api/recommend/tags`, `GET /api/games?q=` |
+| `/history?sort=recent\|hours` | Play history of the signed-in user (reviews before 2022-11-01, hours on record, 👍/👎), opened from the account dropdown (top right) | `GET /api/users/{id}/history` |
 | `/about` | Dataset, pipeline (static, `src/lib/report.ts`); models and the benchmark table + online hit-rate from the manifest | `GET /api/models` |
 
 `/discover` needs a session; the other pages are public.

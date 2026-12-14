@@ -20,8 +20,33 @@ def _report(tops, sp):
             for m, t in tops.items()}
 
 
+def _extras_lake(spark, ctx, d, monkeypatch):
+    """Silver reviews (history page / X) and train+val positives (EASE neighbours) for the 6 fixture users:
+    every user plays items 1 and 2 together, users 0-2 also play 3 with 4 -> 2 is 1's neighbour, 4 is 3's."""
+    import datetime as dt
+    from types import SimpleNamespace
+
+    from steam_rec.models.gpu_common import FitData
+
+    rows = []
+    for u in range(6):
+        rows += [(u, 1), (u, 2)] + ([(u, 3), (u, 4)] if u < 3 else [])
+    inter = pd.DataFrame({"user_idx": [r[0] for r in rows], "item_idx": [r[1] for r in rows],
+                          "confidence": 1.0, "day": v4._day("2022-10-01"), "review_id": range(len(rows))})
+    d.d3 = SimpleNamespace(fit={"trainval": FitData(inter, 6, d.n_items, v4._day("2022-11-01"))})
+    ctx.put_json(ctx.art("v3", "selection", "ease.json"), {"params": {"lam": 1.0}})
+    monkeypatch.setattr(sv, "EASE_GATE_TOL", 1.0)   # fixture report numbers come from random candidates, not EASE
+    d0 = dt.date(2022, 10, 1)
+    rev = [(1000, 500 + 1, d0, True, 300.0), (1000, 500 + 2, d0 + dt.timedelta(days=5), True, 2.0),
+           (1000, 500 + 3, d0 + dt.timedelta(days=9), False, 50.0), (1001, 500 + 2, d0, True, 10.0),
+           (1000, 500 + 4, dt.date(2022, 11, 5), True, 1.0)]   # after t_test: not history
+    spark.createDataFrame(rev, "user_id long, app_id int, date date, is_recommended boolean, hours double").write.parquet(
+        ctx.uri(ctx.silver("recommendations")))
+
+
 def _lake(spark, tmp_path, monkeypatch):
     ctx, d, glob, _ = _stream_lake(spark, tmp_path, monkeypatch)
+    _extras_lake(spark, ctx, d, monkeypatch)
     monkeypatch.setattr(sv, "SERVING_V41", {m: sv.SERVING_V41[m] for m in PRESENT})
     sp = d.split["test"]
     tops = sv.build_systems(v4._cands(ctx, "B", "test"),
@@ -136,3 +161,27 @@ def test_legacy_popularity_and_cb_candidates(spark, tmp_path, monkeypatch):
     cb = v4.own_top(v4.load_cand(ctx, v4._cand_key(ctx, "cb_tfidf", "B", "test")))
     assert [int(r[0]) for r in cb] == [10 + int(u) for u in sp.users] and (cb[:, 1] == -1).all()
     assert v4l.run_v4_legacy(ctx, "cb_tfidf") == json.loads(json.dumps(info))   # second call: cached, no refit
+
+
+def test_bundle_has_history_and_ease_neighbors(spark, tmp_path, monkeypatch):
+    import pyarrow.parquet as pq
+
+    from steam_rec.models.gpu_common import lake_path
+
+    ctx, d, tops = _lake(spark, tmp_path, monkeypatch)
+    ctx.put_json(ctx.art(v4.NS, "report", "metrics.json"), {"B": _report(tops, d.split["test"])})
+    sv.run_v4_serving(ctx)
+    root = lake_path(ctx, ctx.art(sv.OUT))
+    man = json.loads((root / "manifest.json").read_text())
+    assert {"history.parquet", "item_neighbors.parquet"} <= set(man["files"])
+    assert man["because"]["item_neighbors"]["lam"] == 1.0 and "gate" in man["because"]["item_neighbors"]
+    h = pq.read_table(root / "history.parquet").to_pandas()
+    assert sorted(h["user_id"].unique()) == [1000, 1001]                 # bundle users only
+    assert list(h.loc[h["user_id"] == 1000, "app_id"]) == [503, 502, 501]  # newest first, review after t_test dropped
+    nb = pq.read_table(root / "item_neighbors.parquet").to_pandas()
+    first = nb[nb["rank"] == 1].set_index("app_id")["neighbor_app_id"]
+    assert first[501] == 502 and first[503] == 504 and (nb["app_id"] != nb["neighbor_app_id"]).all()
+    assert (nb["score"] > 0).all()
+    # cached: a second run reads the neighbour table instead of inverting the Gram matrix again
+    monkeypatch.setattr(sv, "ease_weights", lambda *a: (_ for _ in ()).throw(AssertionError("refit")))
+    sv.run_v4_serving(ctx)

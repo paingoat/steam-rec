@@ -1,0 +1,13 @@
+{
+  "k": 12,
+  "events": 153695,
+  "users": 100000,
+  "users_with_rows": 100000,
+  "h1_top20_hit_rate": 0.169173,
+  "most_played_hit_rate": 0.058187,
+  "recent_positive_hit_rate": 0.057172,
+  "union_hit_rate": 0.104356,
+  "most_played_hits_not_in_h1": 3121,
+  "recent_positive_hits_not_in_h1": 2562,
+  "union_hits_not_in_h1": 5531
+}

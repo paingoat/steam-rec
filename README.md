@@ -21,7 +21,7 @@ web app Next.js + FastAPI, và được kiểm lại bằng cách phát lại re
 | **Kết quả offline** | H1 test ndcg@20 **warm 0.1004 / full 0.0855** (100k user, protocol B), hơn SASRec +0.0022 full [CI 95% +0.0017; +0.0028], gấp khoảng 1.7 lần Spark ALS (warm 0.0581) |
 | **Kết quả online** | Phát lại 2 tháng test qua Kafka: hit-rate H1 **0.1692** > SASRec 0.1638 > EASE 0.1269; H1 + slot new-hot **0.1974** |
 | **Quy mô** | 21.4M tương tác train × 3.0M user × 30.7k game; Spark ELT ≈ 30 phút trên một VM 8 vCPU; v3 + v4 tốn 22.2 + 19.8 CU Colab |
-| **Phục vụ** | Serving bundle v4.1: top-20 tính sẵn của 15 hệ (100k user, chụp ngày 01/11/2022, chọn hệ trên web), cold-start theo tag/genre, fallback popularity, re-rank theo rule từ event Kafka; không cần Spark hay GPU khi phục vụ |
+| **Phục vụ** | Serving bundle v4.1: top-20 tính sẵn của 15 hệ (100k user, chụp ngày 01/11/2022, chọn hệ trên web), cold-start theo tag/genre, fallback popularity, "Because You Played X" (hàng xóm EASE), lịch sử chơi, re-rank theo rule từ event Kafka; không cần Spark hay GPU khi phục vụ |
 
 ---
 
@@ -167,6 +167,8 @@ Giao diện kiểu cửa hàng Steam, dùng chung `ServingDemo` (serving bundle 
   export bundle), và badge cho game mới ngoài index CF.
 - Trang game kèm game tương tự (cả game mới) và nút "I just played this": event đi qua Kafka `steam.web.events`, feed
   bỏ game vừa chơi và đẩy game cùng thể loại lên (re-rank theo rule, không phải inference).
+- Hai hàng "Because You Played X" kiểu Steam dưới top-20 (X = game chơi nhiều nhất và game review tích cực gần nhất,
+  gợi ý = hàng xóm EASE của X), và trang lịch sử chơi mở từ menu tài khoản ở góc trên bên phải.
 - Duyệt theo tag và genre, tìm game theo tên.
 - Trang About trình bày benchmark của 15 hệ và hit-rate online, đọc từ manifest.
 

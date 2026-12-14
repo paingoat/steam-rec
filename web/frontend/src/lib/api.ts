@@ -1,5 +1,14 @@
-import { MOCK_MODELS, mockCatalog, mockForTags, mockForUser, mockGame } from "./mock";
-import type { GameDetail, Model, ModelInfo, ModelsResponse, RecResult, UserCheck } from "./types";
+import { MOCK_MODELS, mockBecause, mockCatalog, mockForTags, mockForUser, mockGame, mockHistory } from "./mock";
+import type {
+  BecauseResult,
+  GameDetail,
+  HistoryResult,
+  Model,
+  ModelInfo,
+  ModelsResponse,
+  RecResult,
+  UserCheck,
+} from "./types";
 
 // Khi backend FastAPI sẵn sàng, đặt NEXT_PUBLIC_API_URL (ví dụ http://localhost:8000).
 // Chưa đặt thì dùng dữ liệu giả để dựng giao diện.
@@ -53,6 +62,18 @@ export async function checkUser(userId: number): Promise<UserCheck> {
 export async function getRecommendations(userId: number, model: Model): Promise<RecResult> {
   if (!API_URL) return mockForUser(userId, model, SAMPLE_USERS.includes(userId));
   return get<RecResult>(`/api/recommend/${userId}?model=${model}`);
+}
+
+// Lịch sử chơi/review của user (trước 01/11/2022): sort = "recent" | "hours"
+export async function getHistory(userId: number, sort: "recent" | "hours" = "recent"): Promise<HistoryResult> {
+  if (!API_URL) return mockHistory(userId, sort);
+  return get<HistoryResult>(`/api/users/${userId}/history?sort=${sort}`);
+}
+
+// "Because you played X": game chơi nhiều giờ nhất và game review tích cực gần nhất
+export async function getBecause(userId: number): Promise<BecauseResult> {
+  if (!API_URL) return mockBecause(userId);
+  return get<BecauseResult>(`/api/because/${userId}?k=12`);
 }
 
 // Event mới của user ("I just played this"): backend gửi vào Kafka steam.web.events, feed được re-rank theo rule

@@ -48,6 +48,8 @@ Windows machine). `find_run()` stays as a fallback: it scans `data/lake/artifact
 | `GET /api/models` | the manifest registry: `name, label, group, description, default, order, offline_test_B {warm, full, cold, recall@20_full}, hit_rate, cold_share` |
 | `GET /api/users/{user_id}` | `{user_id, known}` |
 | `GET /api/recommend/{user_id}?model=<any manifest model>&exclude=730&exclude=570&rerank=true` | `demo.for_user`, default `h1`, `STEAM_REC_K_USER` items, `score: null`; unknown user → popularity fallback. Both drop the `exclude` app_ids. Unknown model → 404 with the list. With events for the user (and `rerank` on): played games removed, list re-ranked, `prev_rank`/`boost` per item and a `rerank` block |
+| `GET /api/because/{user_id}?k=12` | "Because You Played X" rows: `kind` (`most_played` / `recent_positive`), `anchor` (game X, hours, date), `items` (EASE neighbours of X minus the user's reviewed games; `source` `ease` or `cb-tags`) |
+| `GET /api/users/{user_id}/history?sort=recent\|hours&limit=500` | reviews before 2022-11-01 (`hours`, `date`, `is_recommended`, catalog fields) and `stats` |
 | `POST /api/events` `{user_id, app_id, is_recommended}` | new event → Kafka `steam.web.events` (waits ≤ 3 s for the consumer) or memory |
 | `GET` / `DELETE /api/users/{user_id}/events` | the user's recent events / clear them |
 | `GET /api/recommend/tags?tags=a&tags=b` | `demo.for_new_user`, raw ("Open World") or normalized ("open_world") tags, or genre tokens (`g_rpg`) |

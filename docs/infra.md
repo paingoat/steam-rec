@@ -26,7 +26,7 @@ dùng chung với nhánh streaming (Kafka) nằm ở [`docs/infra-contract.md`](
 | (mặc định) | `silo`, `silo-init` (tạo 2 bucket rồi ngủ, khoảng 2 MB) | 512m + 32m | console 127.0.0.1:9001 |
 | `spark` | `spark-master`, `spark-worker-1`, `spark-worker-2` (mỗi worker 1 core) | 320m + 2 × 1280m | master 127.0.0.1:8080, worker :8081 / :8082 |
 | `airflow` | `airflow-db` (Postgres), `airflow` (api-server, scheduler, dag-processor, triggerer và driver Spark). Kéo theo cả `spark` | 192m + 2048m | Airflow 127.0.0.1:8088, driver :4040 |
-| `web` | `web-backend` (FastAPI, đọc serving bundle `data/serving/v4.1`, re-rank qua Kafka `kafka:9092` nếu stack stream đang chạy), `web-frontend` (Next.js) | 2048m + 384m (đo 14/12: 365 MiB + 115 MiB) | 127.0.0.1:3000, API :8000 |
+| `web` | `web-backend` (FastAPI, đọc serving bundle `data/serving/v4.1`, re-rank qua Kafka `kafka:9092` nếu stack stream đang chạy), `web-frontend` (Next.js) | 2048m + 384m (đo 14/12 với history + hàng xóm EASE: khoảng 640 MiB + 180 MiB) | 127.0.0.1:3000, API :8000 |
 | `client` | `spark-client`: driver một lần, chạy qua `scripts/infra/run.sh` | 1152m | driver 127.0.0.1:4041 |
 
 Ba image tự build:

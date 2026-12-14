@@ -1,4 +1,4 @@
-import type { GameDetail, Model, ModelsResponse, RecItem, RecResult } from "./types";
+import type { BecauseResult, GameDetail, HistoryResult, Model, ModelsResponse, RecItem, RecResult } from "./types";
 
 // Dữ liệu giả cùng format với Demo, chỉ dùng khi chưa đặt NEXT_PUBLIC_API_URL.
 // app_id là game thật để ảnh header.jpg của Steam hiển thị được.
@@ -138,4 +138,27 @@ export function mockForTags(tags: string[], exclude?: number, k = 10): RecResult
         indexed: true,
       })),
   };
+}
+
+// Lịch sử và "Because you played" giả: dùng các game của catalog giả
+export function mockHistory(userId: number, sort: "recent" | "hours"): HistoryResult {
+  const games = mockCatalog().slice(0, 6);
+  const items = games.map((g, i) => ({
+    app_id: g.app_id, title: g.title, tags: g.tags.slice(0, 5), indexed: true, hours: [512, 3.5, 120, 48, 9, 260][i],
+    date: `2022-10-${String(28 - i * 4).padStart(2, "0")}`, is_recommended: i !== 3, rating: g.rating,
+    price_final: g.price_final, positive_ratio: g.positive_ratio,
+  }));
+  if (sort === "hours") items.sort((a, b) => b.hours - a.hours);
+  const hours = items.reduce((s, x) => s + x.hours, 0);
+  return { user_id: userId, known: true, items,
+    stats: { games: items.length, hours, positive: items.filter((x) => x.is_recommended).length, first: "2022-10-08", last: "2022-10-28" } };
+}
+
+export function mockBecause(userId: number): BecauseResult {
+  const h = mockHistory(userId, "hours").items;
+  const rest = items("cf", "ease", false);
+  return { user_id: userId, rows: [
+    { kind: "most_played", anchor: { app_id: h[0].app_id, title: h[0].title, hours: h[0].hours, date: h[0].date, indexed: true }, items: rest },
+    { kind: "recent_positive", anchor: { app_id: h[1].app_id, title: h[1].title, hours: h[1].hours, date: h[1].date, indexed: true }, items: [...rest].reverse() },
+  ] };
 }

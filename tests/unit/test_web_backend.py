@@ -133,3 +133,16 @@ def test_event_reranks_and_removes_played_game(sclient):
     assert len(sclient.get("/api/users/7/events").json()) == 2
     assert sclient.delete("/api/users/7/events").json() == {"cleared": 2, "via": "memory"}
     assert sclient.post("/api/events", json={"user_id": 7, "app_id": 5}).status_code == 404
+
+
+def test_history_and_because_endpoints(sclient):
+    h = sclient.get("/api/users/7/history").json()
+    assert [i["app_id"] for i in h["items"]] == [104, 103, 100] and h["stats"]["games"] == 3
+    assert h["items"][0]["rating"] == "ok" and h["items"][0]["is_recommended"] is False
+    assert [i["app_id"] for i in sclient.get("/api/users/7/history", params={"sort": "hours"}).json()["items"]] == [
+        104, 100, 103]
+    assert sclient.get("/api/users/7/history", params={"sort": "bad"}).status_code == 422
+    rows = sclient.get("/api/because/7", params={"k": 2}).json()["rows"]
+    assert [r["kind"] for r in rows] == ["most_played", "recent_positive"] and rows[0]["anchor"]["title"] == "g100"
+    assert [i["app_id"] for i in rows[0]["items"]] == [101, 105] and rows[0]["items"][0]["price_final"] == 0.0
+    assert sclient.get("/api/because/999").json()["rows"] == []

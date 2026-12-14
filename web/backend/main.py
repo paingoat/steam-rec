@@ -224,6 +224,35 @@ def post_event(ev: EventIn) -> dict:
             "ms": round((time.perf_counter() - t0) * 1000, 1), "event": event_row(e)}
 
 
+@app.get("/api/users/{user_id}/history")
+def user_history(user_id: int, sort: str = Query("recent", pattern="^(recent|hours)$"),
+                 limit: Annotated[int, Query(ge=1, le=1000)] = 500) -> dict:
+    """Lịch sử review của user trước ảnh chụp 01/11/2022 (history.parquet của bundle): mới nhất trước hoặc chơi
+    nhiều giờ nhất trước; mỗi dòng kèm giá, rating từ catalog."""
+    d = state["demo"]
+    if not hasattr(d, "history"):
+        raise HTTPException(503, "history needs the serving bundle v4.1 (scripts/demo/fetch_serving.py)")
+    res = d.history(user_id, limit=limit, sort=sort)
+    games = d.games
+    for it in res["items"]:
+        if it["app_id"] in games.index:
+            g = games.loc[it["app_id"]]
+            it.update(rating=g.rating, price_final=float(g.price_final), positive_ratio=int(g.positive_ratio))
+    return res
+
+
+@app.get("/api/because/{user_id}")
+def because(user_id: int, k: Annotated[int, Query(ge=1, le=30)] = 12) -> dict:
+    """Hàng "Because you played X": X = game chơi nhiều giờ nhất và game review tích cực gần nhất; gợi ý = hàng
+    xóm EASE của X (bỏ game user đã review), game lạnh hoặc thiếu thì bù bằng tag."""
+    d = state["demo"]
+    if not hasattr(d, "because"):
+        return {"user_id": user_id, "rows": []}
+    res = d.because(user_id, k=k)
+    res["rows"] = [{**r, "items": finish({"items": r["items"]}, k=k)["items"]} for r in res["rows"]]
+    return res
+
+
 @app.get("/api/users/{user_id}/events")
 def user_events(user_id: int) -> list[dict]:
     return [event_row(e) for e in reversed(state["events"].get(user_id))]
