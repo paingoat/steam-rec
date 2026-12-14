@@ -255,7 +255,7 @@ def similar(app_id: int) -> dict:
     g = game(app_id)
     genres = state["demo"].games.loc[app_id].get("genres") if "genres" in state["demo"].games.columns else None
     # bundle v4.1: genres are g_* tokens of the CB vocab too (same normalisation as the tags)
-    extra = [f"g_{x}" for x in (genres if genres is not None else [])]
+    extra = [f"g_{x}" for x in genres] if genres is not None and not isinstance(genres, float) else []
     return finish(state["demo"].for_new_user(g["tags"] + extra), exclude=app_id)
 
 
