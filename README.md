@@ -21,7 +21,7 @@ web app Next.js + FastAPI, và được kiểm lại bằng cách phát lại re
 | **Kết quả offline** | H1 test ndcg@20 **warm 0.1004 / full 0.0855** (100k user, protocol B), hơn SASRec +0.0022 full [CI 95% +0.0017; +0.0028], gấp khoảng 1.7 lần Spark ALS (warm 0.0581) |
 | **Kết quả online** | Phát lại 2 tháng test qua Kafka: hit-rate H1 **0.1692** > SASRec 0.1638 > EASE 0.1269; H1 + slot new-hot **0.1974** |
 | **Quy mô** | 21.4M tương tác train × 3.0M user × 30.7k game; Spark ELT ≈ 30 phút trên một VM 8 vCPU; v3 + v4 tốn 22.2 + 19.8 CU Colab |
-| **Phục vụ** | Top-20 tính sẵn (5 hệ v4.1, 100k user, chụp ngày 01/11/2022), cold-start theo tag/genre, fallback popularity; không cần Spark hay GPU khi phục vụ |
+| **Phục vụ** | Serving bundle v4.1: top-20 tính sẵn của 15 hệ (100k user, chụp ngày 01/11/2022, chọn hệ trên web), cold-start theo tag/genre, fallback popularity, re-rank theo rule từ event Kafka; không cần Spark hay GPU khi phục vụ |
 
 ---
 
@@ -50,7 +50,7 @@ flowchart LR
     G --> T[Train<br/>Spark: popularity · ALS · CB<br/>GPU: SASRec · EASE · Two-Tower]
     T --> E[Evaluate v4<br/>warm / full / cold · paired bootstrap]
     E --> H[Hybrid H1<br/>weighted RRF + slot new-hot]
-    H --> X[Export top-20<br/>5 hệ v4.1 + catalog mở rộng]
+    H --> X[Serving bundle v4.1<br/>top-20 của 15 hệ + catalog mở rộng]
     X --> HF[(HF Hub<br/>dataset public)]
     HF --> D[Demo / Web app<br/>pyarrow + numpy]
     HF --> P[Kafka replay<br/>review giai đoạn test]
@@ -109,7 +109,7 @@ Bảng đầy đủ (protocol A/B, cold-new/cold-tail, coverage, mọi hybrid):
 | v2 | Spark: popularity, ALS, CB TF-IDF; global temporal split | ALS recall@20 0.1243, ndcg@20 0.0552 | [`benchmark.md`](reports/benchmark.md), [`benchmark_notes.md`](reports/benchmark_notes.md) |
 | v3 | Thêm SASRec, EASE, iALS, Two-Tower, CB embedding (GPU); protocol A/B | SASRec ndcg@20 0.0980 so với ALS 0.0581 (protocol B) | [`benchmark_v3.md`](reports/benchmark_v3.md), [`runlog-v3.md`](docs/runlog-v3.md) |
 | v4 / v4.1 | View warm/full/cold, CI 95%, hybrid, game lạnh | H1 mặc định, slot new-hot phương án C | [`benchmark_v4.md`](reports/benchmark_v4.md), [`v4-tom-tat.md`](reports/v4-tom-tat.md) |
-| stream | Kafka replay top-20 của 5 hệ v4.1 | hit-rate khớp tuyệt đối đáp án cho cả 5 hệ | [`streaming-kafka.md`](docs/streaming-kafka.md), [`streaming-report.md`](docs/streaming-report.md) |
+| stream | Kafka replay top-20 của 15 hệ (serving bundle v4.1) | hit-rate khớp tuyệt đối đáp án cho cả 15 hệ | [`streaming-kafka.md`](docs/streaming-kafka.md), [`streaming-report.md`](docs/streaming-report.md) |
 
 Kết quả v1 (leave-last-out theo từng user) **không so sánh trực tiếp** được với các bản trên.
 
@@ -144,32 +144,34 @@ Cần [uv](https://docs.astral.sh/uv/) và Python 3.13. Không cần Spark, Dock
 
 ```bash
 uv sync
-uv run --with huggingface_hub python scripts/demo/fetch_bundle.py   # ~113 MB -> data/lake: catalog, CB tag, popularity
-uv run --with huggingface_hub python scripts/demo/fetch_stream.py   # ~28 MB -> data/replay: top-20 của 5 hệ v4.1
+uv run --with huggingface_hub python scripts/demo/fetch_serving.py  # ~60 MB -> data/serving/v4.1 (+ data/replay cho Kafka)
 uv run steam-rec demo --env demo --user-id 671                       # H1 (mặc định)
 ```
 
 ```bash
-uv run steam-rec demo --env demo --user-id 671 --model h1_new_hot -k 20   # h1 | h1_new_hot | sasrec | ease | pop_recent_ext
+uv run steam-rec demo --env demo --user-id 671 --model h1_new_hot -k 20   # bất kỳ hệ nào trong manifest (15 hệ)
+uv run steam-rec demo --env demo --user-id 671 --model als_spark           # baseline Spark ALS (legacy, protocol B)
 uv run steam-rec demo --env demo --tags "RPG,Open World"                  # cold-start theo tag (dùng được cả genre như g_rpg)
 uv run steam-rec demo --env demo --user-id 1 --exclude 440,570            # user lạ: popularity, bỏ các game đã review
 ```
 
-Cả hai script đều kiểm tra SHA-256. Top-20 v4.1 là ảnh chụp ngày 01/11/2022 (protocol B), và không có score. Game
-nằm ngoài index CF (game mới ra, do slot new-hot hoặc `pop_recent_ext` gợi ý) được đánh dấu `[new]`. Model v2
-(`--model als | cb | popularity`) vẫn chạy được để đối chiếu. API thư viện (`Demo.for_user`, `Demo.for_new_user`) và
-định dạng output được mô tả trong [`docs/web-demo.md`](docs/web-demo.md).
+Script kiểm tra SHA-256. Bundle có 15 hệ (hybrid H1/H1 + new-hot, SASRec, EASE, iALS, Two-Tower, các model content,
+popularity, và 3 baseline Spark v2 chạy lại theo protocol B), cùng một ảnh chụp ngày 01/11/2022, không có score.
+Game nằm ngoài index CF (game mới ra) được đánh dấu `[new]`. API thư viện (`ServingDemo.for_user`, `for_new_user`)
+và định dạng output được mô tả trong [`docs/web-demo.md`](docs/web-demo.md).
 
 ## Web app
 
-Giao diện kiểu cửa hàng Steam, dùng chung object `Demo`:
-- Discovery Feed hiện top-20 cá nhân, có tab chuyển giữa 5 hệ v4.1 (mặc định H1), và badge cho game mới ngoài index CF.
-- Trang game kèm game tương tự.
+Giao diện kiểu cửa hàng Steam, dùng chung `ServingDemo` (serving bundle v4.1):
+- Discovery Feed hiện top-20 cá nhân, dropdown chọn 1 trong 15 hệ lấy từ manifest (mặc định H1; thêm model chỉ cần
+  export bundle), và badge cho game mới ngoài index CF.
+- Trang game kèm game tương tự (cả game mới) và nút "I just played this": event đi qua Kafka `steam.web.events`, feed
+  bỏ game vừa chơi và đẩy game cùng thể loại lên (re-rank theo rule, không phải inference).
 - Duyệt theo tag và genre, tìm game theo tên.
-- Trang About trình bày benchmark v4.1 và hit-rate online.
+- Trang About trình bày benchmark của 15 hệ và hit-rate online, đọc từ manifest.
 
 ```bash
-# sau phần Bắt đầu nhanh (data/lake + data/replay đã có)
+# sau phần Bắt đầu nhanh (data/serving/v4.1 đã có); thêm STEAM_REC_KAFKA=127.0.0.1:9094 để re-rank qua Kafka
 uv run --group web uvicorn main:app --app-dir web/backend --port 8000      # API: http://localhost:8000/docs
 cd web/frontend && npm install
 echo "NEXT_PUBLIC_API_URL=http://localhost:8000" > .env.local
@@ -191,7 +193,7 @@ Mô phỏng hệ thống chạy online: phát lại 2.28M review của giai đo�
 Gợi ý không được tính lại online.
 
 ```bash
-uv run --with huggingface_hub python scripts/demo/fetch_stream.py
+uv run --with huggingface_hub python scripts/demo/fetch_serving.py
 scripts/infra/net.sh                                                    # network ngoài steam-rec-net
 docker compose -f infra/stream/docker-compose.yml up -d                 # kafka (KRaft) + kafka-ui (:8090)
 uv run --group stream python -m streaming.producer --rate 0             # phát hết replay
@@ -200,7 +202,7 @@ uv run python -m streaming.check_reference                              # phải
 uv run --group stream streamlit run streaming/dashboard.py              # dashboard: http://localhost:8501
 ```
 
-- **Đúng.** Phát lại toàn bộ replay thì hit-rate của cả 5 hệ khớp tuyệt đối với đáp án tính offline.
+- **Đúng.** Phát lại toàn bộ replay thì hit-rate của cả 15 hệ khớp tuyệt đối với đáp án tính offline (14/12).
 - **Thứ tự.** Thứ tự offline vẫn giữ nguyên khi chạy online: H1 > SASRec > EASE (H1 hơn SASRec ở 8/9 tuần).
 - **Throughput và latency.** Từ 100 đến 5,000 review/s, job theo kịp hoàn toàn (p50 ≈ 0.7 s, p95 ≈ 1.9 s). Ở 20,000
   review/s, job xử lý được khoảng 18,000/s và p95 tăng lên 5.1 s.
@@ -246,7 +248,8 @@ Code được gửi lên VM dưới dạng snapshot, Bronze tải thẳng trên 
 ```bash
 scripts/colab/overnight.sh                                       # v3: Spark ELT + model Spark + model GPU, evaluate, report
 VER=v4 scripts/colab/overnight.sh                                # v4: fit A/B, rescore, view warm/full/cold, hybrid, report
-VER=v4 PHASES=v4.stream COLAB_GPU=cpu scripts/colab/overnight.sh # export top-20 của 5 hệ v4.1 (streaming + demo)
+VER=v4 COLAB_GPU=cpu COLAB_HIGHMEM=1 PHASES="v4.legacy v4.report3 v4.serving" scripts/colab/overnight.sh
+                                                                 # model Spark legacy (protocol B) + serving bundle 15 hệ
 ```
 
 Quy tắc vận hành (hỏi trước khi tiêu CU, timeout, checkpoint, dừng VM) ở
@@ -264,19 +267,21 @@ uv run --with huggingface_hub python scripts/demo/publish_stream.py data/inbox/s
 ```
 src/steam_rec/
   ingestion/     snapshot Kaggle vào Bronze, bổ sung metadata game (HF, SteamSpy)
-  pipelines/     silver, gold, modeling (v2, Spark), modeling_v3 (model GPU), eval_v4 (view, CI, hybrid, export
-                 v4-stream), EDA, bộ chạy stage
+  pipelines/     silver, gold, modeling (v2, Spark), modeling_v3 (model GPU), eval_v4 (view, CI, hybrid),
+                 eval_v4_legacy (Spark ALS / CB / popularity theo protocol B), serving_v41 (serving bundle), EDA, bộ chạy stage
   features/      global temporal split, k-core, tương tác CF
   models/        popularity, pop_recent, ALS, iALS, CB TF-IDF / embedding, EASE, SASRec, Two-Tower,
                  bộ chấm top-K dùng chung có mask lịch sử
   evaluation/    Recall / NDCG / coverage (Python + Spark), bootstrap, báo cáo benchmark
-  serving/       Demo offline (pyarrow + numpy): top-20 v4.1, cold-start theo tag, fallback
+  serving/       ServingBundle / ServingDemo (pyarrow + numpy): top-20 của 15 hệ nạp lười, cold-start theo tag,
+                 fallback, rule re-rank dùng chung cho web và đánh giá offline
   storage/       store S3 / local, đường dẫn lake, export bundle và import có kiểm tra
   common/        config (pydantic + YAML), Spark session, run_id, logging
 configs/         base, môi trường (local / colab / cluster / demo), quy mô (smoke / dev / full), grid model
 scripts/colab/   bootstrap, bộ chạy stage và orchestrator overnight.sh cho VM Colab
-scripts/demo/    tải / phát hành bundle demo và dữ liệu streaming (HF Hub)
-streaming/       producer Kafka, job Spark Structured Streaming, kiểm tra đáp án, dashboard Streamlit, benchmark
+scripts/demo/    kiểm tra / phát hành / tải serving bundle (HF Hub), các script bundle cũ (deprecated)
+streaming/       producer Kafka, job Spark Structured Streaming, kiểm tra đáp án, dashboard Streamlit, benchmark,
+                 đánh giá re-rank offline
 web/             adapter FastAPI (backend/) + giao diện Next.js 16 (frontend/)
 infra/           Docker Compose theo profile: SILO, Spark standalone, Airflow (DAG pipeline), web; infra/stream: Kafka
 tests/           unit (Spark local[2], lake giả) + integration (cần object store)

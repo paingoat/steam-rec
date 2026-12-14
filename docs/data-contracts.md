@@ -63,7 +63,7 @@ Tên bảng và cột dưới đây khớp với code (`src/steam_rec/pipelines/
 | `history` | user_idx, item_idx, date, review_id, is_recommended: mọi review (cả negative khi `negatives: mask`) trên user/item của id map; chỉ dùng để mask candidate theo thời điểm |
 | `eval_targets` | user_idx, split ∈ {val, test}, items array<int> (mọi target warm trong cửa sổ), cutoff_date; sample tất định theo seed, tối đa `eval.max_eval_users`/split |
 | `demo_users` | user_idx: user ngoài eval được precompute top-K cho demo |
-| `artifacts/<run_id>/topk` | user_id, app_id, rank, score, model, run_id (kèm `catalog`, `topk_users` cho demo). Top-K v2 (`als`, `cb`, `popularity`): từ v4.1 chỉ còn dùng ở CLI; web/demo đọc top-20 v4.1 (`stream_v4`, mục dưới) qua `data/replay/` |
+| `artifacts/<run_id>/topk` | user_id, app_id, rank, score, model, run_id (kèm `catalog`, `topk_users` cho demo). Top-K v2 (`als`, `cb`, `popularity`): deprecated; web, CLI và Kafka đọc serving bundle v4.1 (mục cuối), nơi 3 model này đã chạy lại theo protocol B |
 
 Vector CB (TF-IDF tags ⊕ description) không lưu thành bảng Gold. Chúng được tính trong stage train và lưu ở
 `artifacts/<run_id>/models/` (`cb_item_knn.npz`, `cb_x_tag.npz`, `cb_tag_idf.npy`, `cb_tag_vocab.json`).
@@ -114,7 +114,7 @@ Artifact dưới `artifacts/<run_id>/v4/`:
 | `fit/<model>_<proto>.json`, `weights/<model>_<proto>.pt` | thông tin fit; weight torch (SASRec, Two-Tower), SHA-256 ghi ở `weights/<model>_B.json` |
 | `rescore.json`, `hybrid_val.json`, `report/{metrics.json, benchmark_v4.md}` | kiểm tra chấm lại, kết quả chọn hybrid, report |
 
-## Top-20 v4.1 cho streaming và demo (`artifacts/<run_id>/stream_v4/`)
+## Top-20 v4.1 cho streaming và demo (`artifacts/<run_id>/stream_v4/`), cũ: thay bằng serving bundle (mục cuối)
 
 Stage `v4-stream` (`run_v4_stream`) dựng lại top-20 của 5 hệ từ candidate protocol B, không fit lại, và kiểm tra
 ndcg@20 khớp report trước khi ghi. Sau đó `scripts/demo/verify_stream.py` tính đáp án hit-rate, `publish_stream.py`

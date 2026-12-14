@@ -6,22 +6,24 @@ hit-rate top-20 theo hệ gợi ý (v4.1: SASRec, EASE, H1, pop_recent_ext, H1 +
 **Đặc tả, dữ liệu, đáp án và quy tắc: [`docs/streaming-kafka.md`](../docs/streaming-kafka.md). Đọc trước khi viết code.**
 
 ```bash
-uv run --with huggingface_hub python scripts/demo/fetch_stream.py   # dữ liệu -> data/replay/ (23 MB)
+uv run --with huggingface_hub python scripts/demo/fetch_serving.py  # -> data/serving/v4.1 (top-20 của 15 hệ) + data/replay/
 ```
 
 Ba quy tắc:
 
 1. Code streaming nằm trong thư mục này (docker-compose để ở `infra/stream/`).
 2. Không sửa `src/steam_rec/`, `configs/`, `scripts/colab/`, `scripts/demo/`.
-3. Phát lại hết replay thì hit-rate phải khớp `data/replay/stream_manifest.json["reference_hit_rate"]`.
+3. Phát lại hết replay thì hit-rate phải khớp `data/serving/v4.1/manifest.json["reference_hit_rate"]` (15 hệ;
+   `stream_job --models a,b` để chỉ theo dõi một số hệ). Topic `steam.web.events` dành cho re-rank của web, không
+   tính vào hit-rate.
 
 ## Chạy từ đầu
 
 ```bash
 scripts/infra/net.sh                                              # network ngoài steam-rec-net
-docker compose -f infra/stream/docker-compose.yml up -d           # kafka + topic steam.reviews + kafka-ui (:8090)
+docker compose -f infra/stream/docker-compose.yml up -d           # kafka + topic steam.reviews, steam.web.events + kafka-ui (:8090)
 uv run --group stream python -m streaming.producer --rate 0       # phát hết replay (~25 s, 2.284.830 message)
-docker compose -f infra/stream/docker-compose.yml run --rm stream-job --once   # Spark, ~6 phút -> data/stream/
+docker compose -f infra/stream/docker-compose.yml run --rm stream-job --once   # Spark, ~1 phút -> data/stream/
 uv run python -m streaming.check_reference                        # phải in "OK: exact match"
 ```
 
@@ -34,6 +36,12 @@ Demo live (3 terminal):
 docker compose -f infra/stream/docker-compose.yml run --rm stream-job            # job chạy liên tục
 uv run --group stream python -m streaming.producer --rate 5000                   # ~8 phút cho cả replay
 uv run --group stream streamlit run streaming/dashboard.py                       # http://localhost:8501
+```
+
+Đánh giá offline rule re-rank của web (hit@10 list đóng băng so với list re-rank, không cần Kafka):
+
+```bash
+uv run python -m streaming.rerank_eval --model h1 --lam 0.01     # kết quả 14/12: reports/v4/rerank_eval_h1.json
 ```
 
 Benchmark (topic riêng `steam.bench`, không đụng `data/stream/`), kết quả và báo cáo trong

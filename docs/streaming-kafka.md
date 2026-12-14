@@ -1,9 +1,10 @@
 # Streaming (Kafka): đặc tả, dữ liệu và đáp án
 
-> **Trạng thái (12/12/2026):** đã xong và đã merge vào `main` (PR #8 Kafka + Spark Structured Streaming, PR #9 dữ liệu
-> v4.1, PR #10 chạy end-to-end). Top-K trên HF là **5 hệ của v4.1** (`sasrec`, `ease`, `pop_recent_ext`, `h1`,
-> `h1_new_hot`) trên 100k user, có cả game lạnh. Chạy toàn bộ stack (producer → `stream_job --once` →
-> `check_reference.py`) ngày 11/12 khớp tuyệt đối đáp án ở mục 4 cho cả 5 hệ và mọi tuần.
+> **Trạng thái (14/12/2026):** đã merge vào `main` (PR #8 Kafka + Spark Structured Streaming, PR #9 dữ liệu v4.1,
+> PR #10 chạy end-to-end, PR #12 serving bundle). Dữ liệu là **serving bundle v4.1** dùng chung với web và CLI:
+> top-20 của **15 hệ** trên 100k user, có cả game lạnh (HF `serving/v4.1/`). Chạy toàn bộ stack (producer →
+> `stream_job --once` → `check_reference.py`) ngày 14/12 khớp tuyệt đối đáp án ở mục 4 cho cả 15 hệ và mọi tuần;
+> 5 hệ của bản 11/12 giữ đúng từng hit.
 > Cách chạy: [`streaming/README.md`](../streaming/README.md). Kiến trúc và benchmark:
 > [`streaming-report.md`](streaming-report.md). Sửa code streaming thì đọc hết file này trước.
 
@@ -15,9 +16,9 @@
 | Thư mục | `streaming/`, `infra/stream/`, `tests/stream/`; dependency group `stream` trong `pyproject.toml` |
 | **Hạ tầng Docker** | Theo **[`docs/infra-contract.md`](infra-contract.md)**: network ngoài `steam-rec-net`, project `steam-rec-stream`, service `kafka` (`kafka:9092` trong network, `127.0.0.1:9094` từ host) và `kafka-ui` (host 8090). Chạy `scripts/infra/net.sh` trước `docker compose up` |
 | **Không sửa từ code streaming** | `src/steam_rec/`, `configs/`, `scripts/colab/`, `scripts/demo/` (thiếu API thì đề xuất cho chủ dự án) |
-| Lấy dữ liệu | `uv run --with huggingface_hub python scripts/demo/fetch_stream.py` → `data/replay/` (~28 MB, kiểm tra SHA-256) |
+| Lấy dữ liệu | `uv run --with huggingface_hub python scripts/demo/fetch_serving.py` → `data/serving/v4.1/` + `data/replay/` (~60 MB, kiểm tra SHA-256) |
 | Tiêu chí đúng | Phát lại **toàn bộ** replay thì hit-rate mỗi hệ phải **bằng đúng** số trong mục 4 (`streaming.check_reference`) |
-| Không dùng | `topk/` trong bundle demo v2 (`fetch_bundle.py`): hit-rate luôn bằng 0, xem mục 6 |
+| Không dùng | `topk/` trong bundle demo v2 (`fetch_bundle.py`, deprecated): hit-rate luôn bằng 0, xem mục 6 |
 | CI | `uv run ruff check` và `uv run pytest -q` |
 
 ## 1. Mục tiêu
@@ -58,10 +59,12 @@ streaming chỉ tra cứu và đo đạc. Điều cần chứng minh:
 
 ```bash
 uv sync --group dev                                                    # Python 3.13 qua uv, Java 17 cho Spark
-uv run --with huggingface_hub python scripts/demo/fetch_stream.py      # -> data/replay/, in "ok" cho từng file
+uv run --with huggingface_hub python scripts/demo/fetch_serving.py     # -> data/serving/v4.1/ + data/replay/, in "ok" cho từng file
 ```
 
-Nguồn: HF dataset public `paingoat/steam-rec-demo`, thư mục `replay/`. Chạy lại là an toàn: script kiểm tra SHA-256
+Nguồn: HF dataset public `paingoat/steam-rec-demo`, thư mục `serving/v4.1/` (top-K, catalog, manifest) và `replay/`
+(file replay). Bản cũ `fetch_stream.py` (`replay/topk_stream.parquet`, 5 hệ) đã deprecated; định dạng của nó được
+giữ mô tả bên dưới để đối chiếu. Chạy lại là an toàn: script kiểm tra SHA-256
 theo manifest và báo lỗi nếu file hỏng.
 
 ### `data/replay/replay_test.parquet`: luồng sự kiện để phát lại
@@ -77,7 +80,12 @@ Review gốc Kaggle v28 có `date >= 2022-11-01`, đã sắp theo `date`. 2.284.
 | `hours` | float32 | số giờ đã chơi |
 | `date` | date | ngày review, chỉ có ngày, không có giờ (01/11–31/12/2022) |
 
-### `data/replay/topk_stream.parquet`: top-20 tính sẵn (bảng tĩnh)
+### `data/serving/v4.1/topk/<model>.parquet`: top-20 tính sẵn (bảng tĩnh)
+
+Mỗi hệ một file, cùng cột như dưới (trừ `run_id`, nằm trong `manifest.json`); `stream_job` đọc cả thư mục `topk/`.
+15 hệ × 100k user × 20 = 30.000.000 dòng (khoảng 45 MB). Danh sách hệ, nhãn, nhóm và số liệu offline ở
+`manifest.json["models"]`; định dạng đầy đủ ở `docs/data-contracts.md` (mục serving bundle). Bản cũ
+`data/replay/topk_stream.parquet` (5 hệ, một file):
 
 | Cột | Kiểu | Ý nghĩa |
 |---|---|---|
@@ -188,10 +196,11 @@ Tự kiểm tra: `streaming/check_reference.py` đọc kết quả của stream 
 
 | Thành phần | File | Ghi chú |
 |---|---|---|
-| Kafka KRaft + Kafka UI | `infra/stream/docker-compose.yml` | theo `docs/infra-contract.md`; topic `steam.reviews` 3 partition do `kafka-init` tạo; Kafka UI ở `127.0.0.1:8090` |
+| Kafka KRaft + Kafka UI | `infra/stream/docker-compose.yml` | theo `docs/infra-contract.md`; topic `steam.reviews` 3 partition và `steam.web.events` (re-rank của web) do `kafka-init` tạo; Kafka UI ở `127.0.0.1:8090` |
 | Producer | `streaming/producer.py` | đọc `replay_test.parquet` theo `date`, message JSON (mục 7), key `user_id`; `--rate`, `--limit`, `--start-date` |
 | Stream job | `streaming/stream_job.py` | Spark Structured Streaming, `foreachBatch`, checkpoint riêng; ghi `data/stream/{hot,hitrate,metrics}/` |
-| Kiểm tra đáp án | `streaming/check_reference.py` | so với `stream_manifest.json["reference_hit_rate"]`, exit 1 nếu lệch |
+| Kiểm tra đáp án | `streaming/check_reference.py` | so với `data/serving/v4.1/manifest.json["reference_hit_rate"]` (cũ: `stream_manifest.json`), exit 1 nếu lệch |
+| Đánh giá re-rank | `streaming/rerank_eval.py` | hit@10 list đóng băng so với list re-rank theo rule của web, trên replay (không cần Kafka) |
 | Dashboard | `streaming/dashboard.py` | Streamlit: game hot, hit-rate theo tuần của từng hệ, throughput/latency |
 | Benchmark | `streaming/benchmark.py` | topic riêng `steam.bench`; kết quả ở `docs/streaming-report.md` mục 3 |
 | Hướng dẫn chạy | `streaming/README.md` | chạy từ đầu, demo live, benchmark, dọn checkpoint |
@@ -200,10 +209,12 @@ Tự kiểm tra: `streaming/check_reference.py` đọc kết quả của stream 
 
 `scripts/demo/fetch_bundle.py` tải bundle v2 (`data/lake/`). `topk/` trong đó được tính bằng cách che **mọi** game
 user đã review, **kể cả** review trong giai đoạn test. Vì vậy game user review trên luồng không bao giờ có trong
-top-20 của họ. Đã kiểm tra: 0 hit trên 199.229 review tích cực, cho mọi mô hình. Streaming **chỉ** dùng `data/replay/`.
+top-20 của họ. Đã kiểm tra: 0 hit trên 199.229 review tích cực, cho mọi mô hình. Streaming **chỉ** dùng serving
+bundle v4.1 (`data/serving/v4.1/`, chỉ che lịch sử trước 01/11/2022).
 
-Từ v4.1 (PR #11), web và `steam-rec demo` cũng lấy list cá nhân từ `data/replay/` (mặc định `h1`). Bundle v2 chỉ còn
-dùng cho cold-start theo tag, game tương tự và fallback popularity; `topk/` v2 chỉ còn ở CLI (`--model als|cb|popularity`).
+Từ PR #12, web, `steam-rec demo` và streaming cùng đọc serving bundle v4.1. Bundle v2 không còn được dùng; 3 model
+của nó (ALS, CB TF-IDF, popularity) đã chạy lại theo protocol B và nằm trong bundle (`als_spark`, `cb_tfidf`,
+`popularity_all`).
 
 ## 7. Message Kafka
 
@@ -221,9 +232,9 @@ Topic `steam.reviews`, 3 partition, key = `user_id` (dạng chuỗi), value JSON
 
 - PySpark của dự án là **4.0.5** (Scala 2.13), nên connector Kafka là
   `org.apache.spark:spark-sql-kafka-0-10_2.13:4.0.5` (`spark.jars.packages`). Cần Java 17.
-- Hit-rate: nạp `topk_stream.parquet` thành DataFrame tĩnh (10M dòng; lọc chỉ giữ `user_id, app_id, model`), lọc
+- Hit-rate: nạp thư mục `topk/` thành DataFrame tĩnh (30M dòng, gom thành 1,5M mảng `(user_id, model)`), lọc
   stream lấy review tích cực, rồi:
-  - **Mẫu số**: join stream với danh sách `(user_id, model)` có top-K. Cả 5 hệ cùng 100k user, nên mỗi review
+  - **Mẫu số**: join stream với danh sách `(user_id, model)` có top-K. Cả 15 hệ cùng 100k user, nên mỗi review
     tích cực của 100k user này được tính một lần cho mỗi hệ.
   - **Tử số**: left join theo `(user_id, app_id)` với top-K, đếm số dòng khớp theo `model`.
   - Nhóm theo `model` + `window(date, "7 days", startTime="4 days")`. Lưu ý: epoch 1970-01-01 là thứ Năm, nên cần
@@ -240,6 +251,7 @@ Topic `steam.reviews`, 3 partition, key = `user_id` (dạng chuỗi), value JSON
 
 - Batch pipeline: `src/steam_rec/` (Spark, chạy trên Colab). Benchmark: `reports/benchmark_v4.md`, nhật ký
   `docs/runlog-v4.md` (mục "Xuất top-K v4.1 cho streaming"). Bản v3 cũ: `reports/benchmark_v3.md`, `docs/runlog-v3.md`.
-- Top-K v4.1 do stage `v4-stream` (`run_v4_stream` trong `src/steam_rec/pipelines/eval_v4.py`) dựng lại từ candidate
-  protocol B đã lưu, không fit lại. Kiểm tra và đáp án do `scripts/demo/verify_stream.py` tạo ra.
+- Top-K do stage `v4-serving` (`run_v4_serving` trong `src/steam_rec/pipelines/serving_v41.py`) dựng lại từ candidate
+  protocol B đã lưu, không fit lại; 3 model legacy do `v4-legacy` (`eval_v4_legacy.py`) tạo candidate. Kiểm tra và
+  đáp án do `scripts/demo/verify_serving.py` tạo ra (nhật ký: `docs/runlog-v4.md`, mục "Serving bundle v4.1").
 - Có vấn đề về dữ liệu thì báo chủ dự án, không tự tạo lại top-K.

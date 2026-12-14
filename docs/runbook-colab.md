@@ -14,6 +14,7 @@ Drive: `/content/drive/MyDrive/Research/steam-rec/<run_id>/`.
 | v2 (2026-11-25) | `steam-rec-v2` | `khai` | CPU high-mem | từng stage (mục 1–5) | `reports/benchmark_notes.md` |
 | v3 (2026-12-07/08) | `steam-rec-v3` | `quan` | A100 | `scripts/colab/overnight.sh` (mục 6) | `docs/runlog-v3.md` |
 | v4 / v4.1 (2026-12-08/11) | `steam-rec-v4` | `quan` | A100; CPU cho `v4.stream` | `VER=v4 scripts/colab/overnight.sh` | `docs/runlog-v4.md` |
+| serving bundle v4.1 (2026-12-14) | `steam-rec-v4` | `quan` | CPU high-mem, 0,3 CU | `PHASES="v4.dry3 v4.legacy v4.report3 v4.serving"` | `docs/runlog-v4.md` |
 
 Các lệnh ở mục 1–5 dùng biến `S` cho tên session, ví dụ `S=steam-rec-v3`.
 
@@ -88,7 +89,9 @@ Cấu hình ở `.colab.conf`: `COLAB_PROFILE=quan`, `COLAB_SESS=steam-rec-v3`, 
 scripts/colab/overnight.sh                                       # v3: chạy mọi phase còn lại
 PHASES="train gpu.ease" scripts/colab/overnight.sh               # chỉ chạy các phase này
 VER=v4 scripts/colab/overnight.sh                                # v4: fit A/B, rescore, view warm/full/cold, hybrid, report
-VER=v4 PHASES=v4.stream COLAB_GPU=cpu scripts/colab/overnight.sh # xuất top-20 của 5 hệ v4.1 (CPU là đủ)
+VER=v4 PHASES=v4.stream COLAB_GPU=cpu scripts/colab/overnight.sh # (cũ) top-20 của 5 hệ v4.1 cho Kafka
+VER=v4 COLAB_GPU=cpu COLAB_HIGHMEM=1 V4_CU_CAP=2 PHASES="v4.dry3 v4.legacy v4.report3 v4.serving" scripts/colab/overnight.sh
+                                                                 # model Spark legacy theo protocol B + serving bundle 15 hệ
 ```
 
 | Exit code | Ý nghĩa | Làm gì |
@@ -99,7 +102,14 @@ VER=v4 PHASES=v4.stream COLAB_GPU=cpu scripts/colab/overnight.sh # xuất top-20
 | 5 | không có VM (A100 hết máy, 503) | chạy lại sau |
 | 6 | vượt trần CU | VM đã dừng; hỏi người dùng trước khi nâng trần |
 
-Sau `v4.stream`: kiểm tra và phát hành top-20 bằng `scripts/demo/verify_stream.py` → `publish_stream.py` (xem
+Sau `v4.serving`: `scripts/demo/verify_serving.py data/inbox/serving/<run>-v41 --expect <manifest cũ>` →
+`publish_serving.py` (HF `serving/v4.1/`) → `fetch_serving.py` để kiểm tra lại. Lưu ý:
+- Kernel giữ `os.environ` giữa các lần `exec`: phase nào đọc `MODELS`/`FORCE_STAGES` phải truyền rõ (kể cả giá trị rỗng),
+  nếu không giá trị của phase trước sẽ dùng lại (14/12: `v4.legacy` bỏ qua ALS vì `MODELS` của `v4.dry3`).
+- `colab download` một file `.md` có thể trả về notebook JSON; `download_v4_report` tự chuyển lại bằng
+  `scripts/colab/md_from_download.py`.
+
+(Cũ) sau `v4.stream`: kiểm tra và phát hành top-20 bằng `scripts/demo/verify_stream.py` → `publish_stream.py` (xem
 `docs/streaming-kafka.md`). Tiến độ và sự cố của từng lần chạy ghi vào `docs/runlog-v*.md`.
 
 ## Recovery
