@@ -63,7 +63,7 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
               {" "}(rule-based, on top of the precomputed list; via {res.rerank.events[0]?.via ?? "?"})
             </span>
           </div>
-          <form action={resetActivity}>
+          <form action={resetActivity.bind(null, model)}>
             <button type="submit" className="rounded-[3px] bg-surface-2 px-3 py-1.5 text-[12px] hover:bg-accent">
               Reset activity
             </button>

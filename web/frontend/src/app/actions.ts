@@ -40,9 +40,9 @@ export async function playedGame(appId: number, liked: boolean) {
   redirect("/discover");
 }
 
-// Xoá các event của user (feed về lại list tính sẵn)
-export async function resetActivity() {
+// Xoá các event của user (feed về lại list tính sẵn), giữ nguyên model đang xem
+export async function resetActivity(model: string) {
   const userId = await getUserId();
   if (userId !== null) await clearEvents(userId);
-  redirect("/discover");
+  redirect(`/discover?model=${encodeURIComponent(model)}`);
 }
