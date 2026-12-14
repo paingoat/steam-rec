@@ -180,3 +180,16 @@ Model legacy, protocol B (test, 100k user mỗi view):
 | 18:20 | Kafka E2E | xong | Producer 2.284.830 msg / 16,7 s; `stream_job --once` 46 batch (~45 s); `check_reference`: **exact match 15 hệ, mọi tuần**. |
 | 18:30 | re-rank | xong | "I just played this" → `steam.web.events` → consumer của backend: vòng đi-về 3,7 ms; backend khởi động lại vẫn khôi phục event từ topic; Reset gửi event `clear`. |
 | 18:40 | re-rank offline | xong | `streaming.rerank_eval` (H1): hit@20 đóng băng 0,1692 (= đáp án); hit@10 đóng băng 0,1082 → re-rank 0,1089 (λ 0,01), 0,1089 (λ 0,003), 0,1080 (λ 0,03). Tăng nhỏ, λ xem trên chính replay. |
+
+## Bundle cho "Because you played X" và trang lịch sử (14/12/2026, tối)
+
+Thêm vào serving bundle: `history.parquet` (review trước 01/11/2022 của 100k user, từ Silver, có giờ chơi) và
+`item_neighbors.parquet` (top-50 hàng xóm EASE protocol B của mỗi game trong index; gate: chấm lại view warm bằng ma trận
+B phải ra ndcg của report). Nhánh `feat/because-you-played`, profile `quan`, VM CPU high-mem, trần 2 CU.
+`VER=v4 COLAB_GPU=cpu COLAB_HIGHMEM=1 V4_CU_CAP=2 PHASES=v4.serving scripts/colab/overnight.sh`
+
+| Mốc | Phase | Trạng thái | Ghi chú |
+|---|---|---|---|
+| 21:11 | VM | xong | CPU high-mem có ngay lượt đầu. Số dư 152,57 CU. |
+| 21:13 | Drive | 2FA | Google đòi xác minh 2 bước (số 37 trên điện thoại); chủ dự án bấm, OAuth xong. `drivemount.sh enter` báo "mount failed" nhưng orchestrator kiểm tra lại thấy Drive đã mount. |
+| 21:18 | v4.serving | đang chạy | Khôi phục lake, dựng 15 hệ, history, EASE B (CPU) + gate. 152,55 CU, 0,26 CU/giờ. |

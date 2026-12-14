@@ -74,3 +74,36 @@ export interface UserCheck {
   user_id: number;
   known: boolean; // có top-K precomputed hay không
 }
+
+// Lịch sử review của user trước ảnh chụp 01/11/2022 (GET /api/users/{id}/history)
+export interface HistoryItem {
+  app_id: number;
+  title: string;
+  tags: string[];
+  indexed: boolean;
+  hours: number;
+  date: string; // YYYY-MM-DD
+  is_recommended: boolean;
+  rating?: string;
+  price_final?: number;
+  positive_ratio?: number;
+}
+
+export interface HistoryResult {
+  user_id: number;
+  known: boolean;
+  stats: { games: number; hours: number; positive: number; first: string; last: string } | null;
+  items: HistoryItem[];
+}
+
+// Hàng "Because you played X" (GET /api/because/{id})
+export interface BecauseRow {
+  kind: "most_played" | "recent_positive";
+  anchor: { app_id: number; title: string; hours: number; date: string; indexed: boolean };
+  items: RecItem[]; // source: "ease" (hàng xóm EASE) hoặc "cb-tags" (bù theo tag)
+}
+
+export interface BecauseResult {
+  user_id: number;
+  rows: BecauseRow[];
+}

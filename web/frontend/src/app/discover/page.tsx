@@ -4,7 +4,8 @@ import { redirect } from "next/navigation";
 import { DiscoverCard } from "@/components/DiscoverCard";
 import { ModelPicker } from "@/components/ModelPicker";
 import { resetActivity } from "@/app/actions";
-import { getModels, getRecommendations, parseModel, sourceLabel, USING_MOCK } from "@/lib/api";
+import { BecauseCarousel } from "@/components/BecauseCarousel";
+import { getBecause, getModels, getRecommendations, parseModel, sourceLabel, USING_MOCK } from "@/lib/api";
 import { getUserId } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Discovery Feed" };
@@ -16,7 +17,7 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
 
   const models = await getModels();
   const model = parseModel((await searchParams).model, models);
-  const res = await getRecommendations(userId, model);
+  const [res, because] = await Promise.all([getRecommendations(userId, model), getBecause(userId)]);
   const fallback = res.mode.startsWith("fallback");
 
   return (
@@ -86,6 +87,15 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
           <DiscoverCard key={item.app_id} item={item} sourceLabel={sourceLabel(item.source, models.models)} />
         ))}
       </div>
+
+      {/* "Because You Played X": hàng xóm EASE của game chơi nhiều nhất / review tích cực gần nhất */}
+      {because.rows.length > 0 && (
+        <div className="mt-12 flex flex-col gap-8">
+          {because.rows.map((row) => (
+            <BecauseCarousel key={row.kind} row={row} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
