@@ -225,10 +225,12 @@ for ph in ${PHASES:-$ALL}; do
     # serving bundle v4.1 (not in V4ALL / V4B; CPU high-mem): PHASES="v4.dry3 v4.legacy v4.report3 v4.serving"
     v4.dry3) run_phase "$ph" 3600 1 STAGES=v4-legacy,v4-report,v4-serving STEAM_REC_V4_DRY=1 \
               FORCE_STAGES=v4-report,v4-serving MODELS=popularity_all,cb_tfidf SCALE=full RUN_ID="$RID" ;;
-    v4.legacy) run_phase "$ph" 5400 1 STAGES=v4-legacy STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" ;;
+    # MODELS / FORCE_STAGES explicit: the kernel keeps os.environ across execs (a dry phase's MODELS would leak)
+    v4.legacy) run_phase "$ph" 5400 1 STAGES=v4-legacy MODELS=popularity_all,cb_tfidf,als_spark FORCE_STAGES= \
+              STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" ;;
     v4.report3) run_phase "$ph" 3600 1 STAGES=v4-report FORCE_STAGES=v4-report STEAM_REC_V4_DRY=0 SCALE=full \
               RUN_ID="$RID" && download_v4_report ;;
-    v4.serving) run_phase "$ph" 2400 1 STAGES=v4-serving STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" &&
+    v4.serving) run_phase "$ph" 2400 1 STAGES=v4-serving FORCE_STAGES=v4-serving STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" &&
               finish_serving ;;
     v4.targets|v4.rescore) run_phase "$ph" 3600 1 STAGES="v4-${ph#v4.}" STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" ;;
     v4.fit.*) m=${ph#v4.fit.}; run_phase "$ph" 5400 1 STAGES=v4-fit MODELS="$m" STEAM_REC_V4_DRY=0 SCALE=full RUN_ID="$RID" ;;
