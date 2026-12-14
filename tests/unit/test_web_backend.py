@@ -58,7 +58,8 @@ def test_new_hot_cold_game_has_a_game_page(client):
 
 
 def test_legacy_v2_models_are_not_exposed(client):
-    assert client.get("/api/recommend/7", params={"model": "als"}).status_code == 422
+    r = client.get("/api/recommend/7", params={"model": "als"})
+    assert r.status_code == 404 and "h1" in r.json()["detail"]["models"]
 
 
 def test_genre_token_works_as_cold_start_tag(client):
@@ -71,3 +72,64 @@ def test_game_404_and_similar_drops_itself(client):
     assert client.get("/api/games/9999").status_code == 404
     res = client.get("/api/games/100/similar").json()
     assert 100 not in [r["app_id"] for r in res["items"]] and len(res["items"]) == 2
+
+
+# ------------------------------------------------------------------ serving bundle v4.1 (dynamic models)
+@pytest.fixture
+def sclient(tmp_path, monkeypatch):
+    from test_serving_bundle import write_bundle
+
+    from steam_rec.serving.bundle import ServingDemo
+
+    spec = importlib.util.spec_from_file_location("web_backend_main_srv", MAIN)
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    monkeypatch.setattr(m, "K", 2)
+    monkeypatch.setattr(m, "K_USER", 3)
+    m.init(ServingDemo(write_bundle(tmp_path / "srv"), k=3))
+    return TestClient(m.app)
+
+
+def test_models_endpoint_lists_the_manifest(sclient):
+    r = sclient.get("/api/models").json()
+    assert r["default"] == "h1" and r["models"][0]["name"] == "h1" and r["models"][0]["default"]
+    names = [x["name"] for x in r["models"]]
+    assert set(names) == {"h1", "h1_new_hot", "sasrec", "pop_recent_ext", "als_spark"}
+    als = next(x for x in r["models"] if x["name"] == "als_spark")
+    assert als["group"] == "legacy" and als["label"] == "ALS_SPARK"
+
+
+def test_any_manifest_model_is_served(sclient):
+    res = sclient.get("/api/recommend/7", params={"model": "als_spark"}).json()
+    assert res["mode"] == "precomputed:als_spark" and [r["app_id"] for r in res["items"]] == [100, 101, 900]
+    assert sclient.get("/api/recommend/7").json()["mode"] == "precomputed:h1"
+    assert sclient.get("/api/recommend/7", params={"model": "nope"}).status_code == 404
+    h = sclient.get("/api/health").json()
+    assert h["version"] == "v4.1" and set(h["topk_cached"]) >= {"als_spark", "h1"}
+
+
+def test_bundle_tags_genres_and_cold_similar(sclient):
+    assert sclient.get("/api/tags").json() == ["a"] and sclient.get("/api/genres").json() == ["g_action"]
+    res = sclient.get("/api/recommend/tags", params={"tags": ["g_action"]}).json()
+    assert 900 in [r["app_id"] for r in res["items"]]          # tag lists can include new releases
+    res = sclient.get("/api/games/101/similar").json()
+    assert 101 not in [r["app_id"] for r in res["items"]] and len(res["items"]) == 2
+
+
+def test_event_reranks_and_removes_played_game(sclient):
+    assert sclient.get("/api/recommend/7").json()["items"][0]["app_id"] == 103
+    r = sclient.post("/api/events", json={"user_id": 7, "app_id": 900}).json()   # no Kafka: kept in memory
+    assert r["via"] == "memory" and r["event"]["title"] == "g900"
+    res = sclient.get("/api/recommend/7").json()
+    assert [i["app_id"] for i in res["items"]] == [101, 103, 102]           # 101 shares the tag of 900
+    assert res["items"][0]["prev_rank"] == 3 and res["rerank"]["moved"] == 3
+    assert res["rerank"]["events"][0]["app_id"] == 900 and res["rerank"]["removed"] == []
+    sclient.post("/api/events", json={"user_id": 7, "app_id": 102})
+    res = sclient.get("/api/recommend/7").json()
+    assert 102 not in [i["app_id"] for i in res["items"]] and res["rerank"]["removed"] == [102]
+    assert len(res["items"]) == 3                                            # backfilled
+    frozen = sclient.get("/api/recommend/7", params={"rerank": False}).json()
+    assert [i["app_id"] for i in frozen["items"]] == [103, 102, 101] and "rerank" not in frozen
+    assert len(sclient.get("/api/users/7/events").json()) == 2
+    assert sclient.delete("/api/users/7/events").json() == {"cleared": 2}
+    assert sclient.post("/api/events", json={"user_id": 7, "app_id": 5}).status_code == 404

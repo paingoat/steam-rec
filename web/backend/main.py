@@ -1,26 +1,37 @@
-"""FastAPI backend cho web demo: adapter mỏng quanh steam_rec.serving.demo.Demo (xem docs/web-demo.md).
+"""FastAPI backend cho web demo: adapter mỏng quanh steam_rec.serving (xem docs/web-demo.md).
 
-Không sửa src/steam_rec/. Những gì Demo chưa có (tìm theo tên, chi tiết game, game tương tự) viết ở đây.
-Gợi ý cho user lấy từ top-20 của v4.1 (data/replay, scripts/demo/fetch_stream.py), mặc định H1 = SASRec + 0.25·EASE;
-cold-start theo tag và game tương tự dùng CB tag của bundle v2 (data/lake, scripts/demo/fetch_bundle.py).
+Dữ liệu: serving bundle v4.1 (data/serving/v4.1, scripts/demo/fetch_serving.py). Danh sách model lấy từ manifest
+(GET /api/models), mặc định H1 = SASRec + 0.25·EASE; top-K từng model nạp lười khi được hỏi. Cold-start theo tag và
+game tương tự dùng CB tag trên catalog mở rộng của bundle. Thiếu bundle thì quay về Demo cũ (v2 + data/replay).
+Những gì Demo chưa có (tìm theo tên, chi tiết game, game tương tự) viết ở đây.
 Chạy từ gốc repo:  uv run --group web uvicorn main:app --app-dir web/backend --port 8000
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import os
+import sys
+import time
+import uuid
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rerank
+
+LOG = logging.getLogger("steam_rec.web")
 
 K = int(os.environ.get("STEAM_REC_K", "10"))  # game tương tự, cold-start theo tag, tìm kiếm
 K_USER = int(os.environ.get("STEAM_REC_K_USER", "20"))  # list cá nhân: đủ top-20 để thấy slot new-hot (hạng 20)
 ORIGINS = os.environ.get("STEAM_REC_CORS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
-Model = Literal["h1", "h1_new_hot", "sasrec", "ease", "pop_recent_ext"]  # 5 hệ v4.1
 NON_TAG_PREFIXES = ("g_", "c_")
 # Steam "genres" gồm cả loại phần mềm và nhãn nội dung; sidebar Genres chỉ giữ thể loại game
 NOT_GAME_GENRES = {"accounting", "animation_modeling", "audio_production", "design_illustration", "education",
@@ -48,6 +59,8 @@ def find_run(lake: Path) -> str:
 def init(demo) -> None:
     """Gắn một Demo đã tạo vào state (lifespan gọi hàm này; test gọi trực tiếp với lake giả)."""
     vocab = list(demo.tag_vocab)
+    state.setdefault("events", rerank.EventStore())
+    state.setdefault("kafka", None)
     state.update(demo=demo,
                  # v2: CB gộp genres (g_*) và categories (c_*) vào vocab tag; UI chỉ dùng tag thường + genres
                  tags=[t for t in vocab if not t.startswith(NON_TAG_PREFIXES)],
@@ -57,19 +70,32 @@ def init(demo) -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     from steam_rec.common.config import load_config
+    from steam_rec.serving.bundle import SERVING_DIR, ServingDemo, has_bundle
     from steam_rec.serving.demo import Demo
     from steam_rec.storage.store import get_store
 
-    cfg = load_config("demo")
-    run_id = os.environ.get("STEAM_REC_RUN_ID") or find_run(cfg.resolve_path(cfg.storage.local_root))
-    # k+1 để /similar còn đủ K sau khi bỏ chính game đó; mỗi endpoint tự cắt còn K hoặc K_USER
-    init(Demo(cfg, get_store(cfg), run_id=run_id, k=max(K_USER, K + 1)))
+    k = max(K_USER, K + 1)  # k+1 để /similar còn đủ K sau khi bỏ chính game đó; mỗi endpoint tự cắt còn K hoặc K_USER
+    sd = Path(os.environ.get("STEAM_REC_SERVING_DIR") or SERVING_DIR)
+    if has_bundle(sd):
+        init(ServingDemo(sd, k=k))
+    else:  # deprecated: bundle v2 (data/lake) + top-20 v4.1 (data/replay)
+        cfg = load_config("demo")
+        run_id = os.environ.get("STEAM_REC_RUN_ID") or find_run(cfg.resolve_path(cfg.storage.local_root))
+        init(Demo(cfg, get_store(cfg), run_id=run_id, k=k))
+    if os.environ.get("STEAM_REC_KAFKA"):   # e.g. 127.0.0.1:9094 (host) or kafka:9092 (steam-rec-net)
+        try:
+            state["kafka"] = rerank.KafkaBridge(os.environ["STEAM_REC_KAFKA"], state["events"],
+                                                with_reviews=os.environ.get("STEAM_REC_RERANK_REVIEWS") == "1")
+        except Exception as e:  # noqa: BLE001 - no broker: events are kept in memory only
+            LOG.warning("kafka disabled: %s", e)
     yield
+    if state.get("kafka") is not None:
+        state["kafka"].close()
     state.clear()
 
 
 app = FastAPI(title="steam-rec web API", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=ORIGINS, allow_methods=["GET", "POST", "DELETE"], allow_headers=["*"])
 
 
 def game_row(app_id: int) -> dict:
@@ -94,10 +120,34 @@ def finish(res: dict, exclude: int | None = None, k: int | None = None) -> dict:
 @app.get("/api/health")
 def health() -> dict:
     d = state["demo"]
-    # run_id: run của top-K cá nhân (v4.1); cf_run_id: bundle v2 (catalog CB, cold-start theo tag, popularity)
+    b = getattr(d, "bundle", None)
     return {"ok": True, "run_id": d.stream_run_id or d.run_id, "cf_run_id": d.run_id, "games": len(d.games),
             "users": len(d.known), "k": K, "k_user": K_USER, "models": d.models, "default_model": d.default_model,
-            "known_sample": sorted(d.known)[:4]}
+            "known_sample": sorted(d.known)[:4], "version": getattr(d, "version", None),
+            "topk_cached": b.cached() if b is not None else None,
+            "rerank": {"kafka": state.get("kafka") is not None, "topics": getattr(state.get("kafka"), "topics", []),
+                       "users_with_events": state["events"].users(), "events_consumed": state["events"].consumed}}
+
+
+def model_info(name: str) -> dict:
+    """Một mục registry của manifest (nhãn, nhóm, mô tả, số liệu offline, hit-rate Kafka tham chiếu)."""
+    d = state["demo"]
+    b = getattr(d, "bundle", None)
+    m = b.info(name) if b is not None else {}
+    return {"name": name, "label": m.get("label", name), "group": m.get("group", "hybrid"),
+            "description": m.get("description", ""), "default": name == d.default_model,
+            "order": m.get("order", d.models.index(name)), "offline_test_B": m.get("offline_test_B"),
+            "hit_rate": m.get("hit_rate"), "cold_share": m.get("cold_share")}
+
+
+@app.get("/api/models")
+def models() -> dict:
+    d = state["demo"]
+    b = getattr(d, "bundle", None)
+    groups = b.manifest.get("groups") if b is not None else None
+    return {"default": d.default_model, "run_id": d.stream_run_id or d.run_id,
+            "groups": groups or sorted({model_info(m)["group"] for m in d.models}),
+            "models": [model_info(m) for m in d.models]}
 
 
 @app.get("/api/users/{user_id}")
@@ -112,14 +162,75 @@ def recommend_tags(tags: Annotated[list[str] | None, Query()] = None) -> dict:
 
 
 @app.get("/api/recommend/{user_id}")
-def recommend_user(user_id: int, model: Model = "h1",
-                   exclude: Annotated[list[int] | None, Query()] = None) -> dict:
-    """Top-K tính sẵn của v4.1 (snapshot 01/11/2022). exclude: app_id user đã review/sở hữu mà web biết; top-K và
-    fallback popularity đều bỏ các game này."""
+def recommend_user(user_id: int, model: str | None = None,
+                   exclude: Annotated[list[int] | None, Query()] = None, rerank_events: bool = Query(True, alias="rerank")
+                   ) -> dict:
+    """Top-K tính sẵn (snapshot 01/11/2022) của một model trong manifest (mặc định: default_model). exclude: app_id
+    user đã review/sở hữu mà web biết; top-K và fallback popularity đều bỏ các game này.
+    rerank (mặc định bật): nếu user có event mới (Kafka steam.web.events), bỏ game vừa chơi và sắp lại list theo
+    rule (rerank.py); list tính sẵn không đổi."""
     d = state["demo"]
+    model = model or d.default_model
     if model not in d.models:
-        raise HTTPException(503, f"model {model} not loaded: run scripts/demo/fetch_stream.py (data/replay)")
-    return finish(d.for_user(user_id, model=model, exclude_app_ids=exclude), k=K_USER)
+        raise HTTPException(404, {"error": f"unknown model {model!r}", "models": d.models})
+    events = state["events"].get(user_id) if rerank_events else []
+    if not events:
+        return finish(d.for_user(user_id, model=model, exclude_app_ids=exclude), k=K_USER)
+    played = list(dict.fromkeys(int(e["app_id"]) for e in events))
+    frozen = finish(d.for_user(user_id, model=model, exclude_app_ids=exclude), k=K_USER)
+    res = finish(d.for_user(user_id, model=model, exclude_app_ids=[*(exclude or []), *played]), k=K_USER)
+    res = rerank.apply(d, res, events)
+    in_list = {it["app_id"] for it in frozen["items"]}
+    res["rerank"] |= {"removed": [a for a in played if a in in_list],
+                      "events": [event_row(e) for e in reversed(events)]}
+    return res
+
+
+def event_row(e: dict) -> dict:
+    games = state["demo"].games
+    a = int(e["app_id"])
+    return {"app_id": a, "title": games.at[a, "title"] if a in games.index else str(a),
+            "is_recommended": bool(e.get("is_recommended", True)), "ts": e.get("ts"), "source": e.get("source")}
+
+
+class EventIn(BaseModel):
+    user_id: int
+    app_id: int
+    is_recommended: bool = True
+    hours: float | None = None
+
+
+@app.post("/api/events")
+def post_event(ev: EventIn) -> dict:
+    """Event mới của user (ví dụ "I just played this"): gửi vào Kafka steam.web.events rồi chờ consumer đọc lại
+    (tối đa 3 s) để feed cập nhật ngay; không có Kafka thì ghi thẳng vào bộ nhớ."""
+    if ev.app_id not in state["demo"].games.index:
+        raise HTTPException(404, f"app_id {ev.app_id} not in catalog")
+    e = {**ev.model_dump(), "event_id": uuid.uuid4().hex, "ts": datetime.now(UTC).isoformat(timespec="seconds"),
+         "source": "web"}
+    bridge = state.get("kafka")
+    t0 = time.perf_counter()
+    if bridge is None:
+        state["events"].add({**e, "source": "web (memory)"})
+        return {"ok": True, "via": "memory", "consumed": True, "ms": 0.0, "event": event_row(e)}
+    waiter = state["events"].expect(e["event_id"])
+    try:
+        bridge.send(e)
+    except Exception as err:
+        raise HTTPException(503, f"kafka unavailable: {err}") from err
+    consumed = waiter.wait(3.0)
+    return {"ok": True, "via": "kafka", "topic": rerank.TOPIC, "consumed": consumed,
+            "ms": round((time.perf_counter() - t0) * 1000, 1), "event": event_row(e)}
+
+
+@app.get("/api/users/{user_id}/events")
+def user_events(user_id: int) -> list[dict]:
+    return [event_row(e) for e in reversed(state["events"].get(user_id))]
+
+
+@app.delete("/api/users/{user_id}/events")
+def clear_events(user_id: int) -> dict:
+    return {"cleared": state["events"].clear(user_id)}
 
 
 @app.get("/api/games")
@@ -142,7 +253,10 @@ def game(app_id: int) -> dict:
 @app.get("/api/games/{app_id}/similar")
 def similar(app_id: int) -> dict:
     g = game(app_id)
-    return finish(state["demo"].for_new_user(g["tags"]), exclude=app_id)
+    genres = state["demo"].games.loc[app_id].get("genres") if "genres" in state["demo"].games.columns else None
+    # bundle v4.1: genres are g_* tokens of the CB vocab too (same normalisation as the tags)
+    extra = [f"g_{x}" for x in (genres if genres is not None else [])]
+    return finish(state["demo"].for_new_user(g["tags"] + extra), exclude=app_id)
 
 
 @app.get("/api/tags")
