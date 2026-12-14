@@ -162,6 +162,7 @@ download_v4_report() {  # report + metrics + validation hybrids (+ legacy fit in
   local A="/content/work/lake/artifacts/$RID/v4"
   mkdir -p reports/v4
   c download -s "$COLAB_SESS" "$A/report/benchmark_v4.md" reports/benchmark_v4.md < /dev/null >> "$OVL" 2>&1
+  python3 scripts/colab/md_from_download.py reports/benchmark_v4.md >> "$OVL" 2>&1   # Jupyter may send .md as a notebook
   for f in report/metrics.json hybrid_val.json rescore.json inputs/meta.json weights/sasrec_B.json; do
     c download -s "$COLAB_SESS" "$A/$f" "reports/v4/$(basename "$f")" < /dev/null >> "$OVL" 2>&1 || handoff "⚠️ download $f failed"
   done
