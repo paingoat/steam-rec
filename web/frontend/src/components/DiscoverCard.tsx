@@ -4,21 +4,10 @@ import type { RecItem } from "@/lib/types";
 import { GameImage } from "./GameImage";
 import { Rating } from "./Rating";
 
-const MODEL_LABEL: Record<string, string> = {
-  h1: "H1 · SASRec + EASE (default)",
-  h1_new_hot: "H1 + new-release slot",
-  sasrec: "SASRec (sequential)",
-  ease: "EASE (item-item)",
-  pop_recent_ext: "Popular in the last 30 days",
-  "pop_recent_ext-backfill": "Popular in the last 30 days (backfill)",
-  popularity: "Popularity",
-  "popularity-backfill": "Popularity (backfill)",
-};
-
 const btn = "rounded-[3px] bg-surface-2 px-4 py-2 text-[13px] text-text hover:bg-accent";
 
 // Một thẻ game trong Discovery Feed (theo discover.png)
-export function DiscoverCard({ item }: { item: RecItem }) {
+export function DiscoverCard({ item, sourceLabel }: { item: RecItem; sourceLabel: string }) {
   const price = formatPrice(item.price_final);
   const href = `/game/${item.app_id}`;
 
@@ -39,7 +28,7 @@ export function DiscoverCard({ item }: { item: RecItem }) {
               {item.title}
             </Link>
             <p className="mt-0.5 text-[13px] text-muted">
-              Recommended by <span className="text-text">{MODEL_LABEL[item.source] ?? item.source}</span>
+              Recommended by <span className="text-text">{sourceLabel}</span>
             </p>
             {item.indexed === false && (
               <span
@@ -52,6 +41,14 @@ export function DiscoverCard({ item }: { item: RecItem }) {
           </div>
           <div className="shrink-0 text-right">
             <div className="text-2xl font-semibold text-muted">#{item.rank}</div>
+            {item.prev_rank !== undefined && item.prev_rank !== item.rank && (
+              <div
+                className={`font-mono text-[11px] ${item.prev_rank > item.rank ? "text-positive" : "text-[#c35c5c]"}`}
+                title="Position in the precomputed list before re-ranking"
+              >
+                {item.prev_rank > item.rank ? "▲" : "▼"} from #{item.prev_rank}
+              </div>
+            )}
             {item.score !== null && (
               <div className="font-mono text-[11px] text-muted">score {item.score.toFixed(4)}</div>
             )}

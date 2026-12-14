@@ -1,4 +1,4 @@
-import type { GameDetail, Model, RecItem, RecResult } from "./types";
+import type { GameDetail, Model, ModelsResponse, RecItem, RecResult } from "./types";
 
 // Dữ liệu giả cùng format với Demo, chỉ dùng khi chưa đặt NEXT_PUBLIC_API_URL.
 // app_id là game thật để ảnh header.jpg của Steam hiển thị được.
@@ -6,7 +6,25 @@ type Row = [app_id: number, title: string, rating: string, positive_ratio: numbe
 
 type Group = "cf" | "content" | "popular";
 // Model v4.1 -> nhóm dữ liệu giả (CF cá nhân hoá hay popularity)
-const GROUP: Record<Model, Group> = { h1: "cf", h1_new_hot: "cf", sasrec: "cf", ease: "cf", pop_recent_ext: "popular" };
+const GROUP: Record<string, Group> = { h1: "cf", h1_new_hot: "cf", sasrec: "cf", ease: "cf", pop_recent_ext: "popular" };
+
+// Manifest giả (khi chưa nối backend): vài hệ đại diện cho mỗi nhóm
+const mm = (name: string, label: string, group: string, order: number, full: number) => ({
+  name, label, group, order, default: name === "h1", description: `${label} (mock data)`,
+  offline_test_B: { warm: full, full, cold: 0 }, hit_rate: null, cold_share: 0,
+});
+export const MOCK_MODELS: ModelsResponse = {
+  default: "h1",
+  run_id: "mock",
+  groups: ["hybrid", "collaborative", "popularity"],
+  models: [
+    mm("h1", "H1 · SASRec + EASE", "hybrid", 0, 0.0855),
+    mm("h1_new_hot", "H1 + new-hot slot", "hybrid", 1, 0.0943),
+    mm("sasrec", "SASRec", "collaborative", 2, 0.0833),
+    mm("ease", "EASE", "collaborative", 3, 0.0601),
+    mm("pop_recent_ext", "Popular 30 days", "popularity", 10, 0.0842),
+  ],
+};
 
 const ROWS: Record<Group, Row[]> = {
   cf: [
@@ -71,7 +89,7 @@ export function mockForUser(userId: number, model: Model, known: boolean): RecRe
     };
   }
   // top-K v4.1 không có score (giống backend thật)
-  return { user_id: userId, mode: `precomputed:${model}`, run_id: "mock", items: items(GROUP[model], model, false) };
+  return { user_id: userId, mode: `precomputed:${model}`, run_id: "mock", items: items(GROUP[model] ?? "cf", model, false) };
 }
 
 // Catalog giả = mọi game xuất hiện trong ROWS (không trùng app_id)

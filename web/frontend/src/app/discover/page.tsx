@@ -2,26 +2,20 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { DiscoverCard } from "@/components/DiscoverCard";
-import { getRecommendations, MODELS, parseModel, USING_MOCK } from "@/lib/api";
+import { ModelPicker } from "@/components/ModelPicker";
+import { resetActivity } from "@/app/actions";
+import { getModels, getRecommendations, parseModel, sourceLabel, USING_MOCK } from "@/lib/api";
 import { getUserId } from "@/lib/session";
-import type { Model } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Discovery Feed" };
-
-const MODEL_TAB: Record<Model, string> = {
-  h1: "H1 (default)",
-  h1_new_hot: "H1 + new-hot",
-  sasrec: "SASRec",
-  ease: "EASE",
-  pop_recent_ext: "Popular 30 days",
-};
 
 // Tính năng [1]: top-K game precomputed cho user đang đăng nhập
 export default async function DiscoverPage({ searchParams }: PageProps<"/discover">) {
   const userId = await getUserId();
   if (userId === null) redirect("/login");
 
-  const model = parseModel((await searchParams).model);
+  const models = await getModels();
+  const model = parseModel((await searchParams).model, models);
   const res = await getRecommendations(userId, model);
   const fallback = res.mode.startsWith("fallback");
 
@@ -37,20 +31,8 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
           </p>
         </div>
 
-        {/* Chọn model; user fallback chỉ có popularity nên ẩn */}
-        {!fallback && (
-          <div className="flex rounded-[3px] bg-surface p-1 text-[13px]">
-            {MODELS.map((m) => (
-              <Link
-                key={m}
-                href={`/discover?model=${m}`}
-                className={`rounded-[2px] px-3 py-1.5 ${m === model ? "bg-accent text-white" : "text-muted hover:text-text"}`}
-              >
-                {MODEL_TAB[m]}
-              </Link>
-            ))}
-          </div>
-        )}
+        {/* Chọn model (danh sách từ manifest); user fallback chỉ có popularity nên ẩn */}
+        {!fallback && <ModelPicker models={models} current={model} />}
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-2 text-[12px]">
@@ -60,6 +42,34 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
           <span className="rounded-[2px] bg-[#5c4a1a] px-2 py-1 text-[#f2c94c]">Mock data — backend not connected</span>
         )}
       </div>
+
+      {res.rerank?.applied && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[3px] border border-[#1a3a5c] bg-[#10273d] px-4 py-3 text-[13px]">
+          <div>
+            <span className="font-semibold text-[#66c0f4]">Updated from your latest activity: </span>
+            {res.rerank.events.map((e, i) => (
+              <span key={`${e.app_id}-${i}`} className="text-text">
+                {i > 0 && ", "}
+                {e.is_recommended ? "played " : "disliked "}
+                <Link href={`/game/${e.app_id}`} className="text-link hover:underline">
+                  {e.title}
+                </Link>
+              </span>
+            ))}
+            <span className="text-muted">
+              {" "}
+              · {res.rerank.moved} games re-ranked by tag similarity
+              {res.rerank.removed.length > 0 && ` · ${res.rerank.removed.length} played game removed`}
+              {" "}(rule-based, on top of the precomputed list; via {res.rerank.events[0]?.source ?? "?"})
+            </span>
+          </div>
+          <form action={resetActivity}>
+            <button type="submit" className="rounded-[3px] bg-surface-2 px-3 py-1.5 text-[12px] hover:bg-accent">
+              Reset activity
+            </button>
+          </form>
+        </div>
+      )}
 
       {fallback && (
         <p className="mt-4 rounded-[3px] border border-border bg-surface px-4 py-3 text-[13px] text-muted">
@@ -73,7 +83,7 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
 
       <div className="mt-8 flex flex-col gap-8">
         {res.items.map((item) => (
-          <DiscoverCard key={item.app_id} item={item} />
+          <DiscoverCard key={item.app_id} item={item} sourceLabel={sourceLabel(item.source, models.models)} />
         ))}
       </div>
     </div>

@@ -1,5 +1,5 @@
-import { mockCatalog, mockForTags, mockForUser, mockGame } from "./mock";
-import type { GameDetail, Model, RecResult, UserCheck } from "./types";
+import { MOCK_MODELS, mockCatalog, mockForTags, mockForUser, mockGame } from "./mock";
+import type { GameDetail, Model, ModelInfo, ModelsResponse, RecResult, UserCheck } from "./types";
 
 // Khi backend FastAPI sẵn sàng, đặt NEXT_PUBLIC_API_URL (ví dụ http://localhost:8000).
 // Chưa đặt thì dùng dữ liệu giả để dựng giao diện.
@@ -8,11 +8,23 @@ export const USING_MOCK = !API_URL;
 
 // User có top-K v4.1 (run 20261207T160150Z-1aed5df-v3full). Khi có backend, login lấy từ /api/health (known_sample).
 export const SAMPLE_USERS = [625, 671, 1004, 1125];
-export const MODELS: Model[] = ["h1", "h1_new_hot", "sasrec", "ease", "pop_recent_ext"];
-export const DEFAULT_MODEL: Model = "h1";
+// Danh sách model lấy từ manifest của bundle (GET /api/models), không hardcode
+export async function getModels(): Promise<ModelsResponse> {
+  if (!API_URL) return MOCK_MODELS;
+  return get<ModelsResponse>("/api/models");
+}
 
-export function parseModel(raw: unknown): Model {
-  return MODELS.includes(raw as Model) ? (raw as Model) : DEFAULT_MODEL;
+// ?model=... hợp lệ nếu có trong manifest, ngược lại dùng hệ mặc định
+export function parseModel(raw: unknown, ms: ModelsResponse): Model {
+  return typeof raw === "string" && ms.models.some((m) => m.name === raw) ? raw : ms.default;
+}
+
+// Nhãn hiển thị của "source" một dòng gợi ý: tên model, hoặc "<model>-backfill"
+export function sourceLabel(source: string, models: ModelInfo[]): string {
+  const base = source.replace(/-backfill$/, "");
+  const m = models.find((x) => x.name === base);
+  const label = m?.label ?? (base === "popularity" ? "Popularity" : base === "cb-tags" ? "Content (tags)" : base);
+  return source.endsWith("-backfill") ? `${label} (backfill)` : label;
 }
 
 async function get<T>(path: string): Promise<T> {
@@ -41,6 +53,23 @@ export async function checkUser(userId: number): Promise<UserCheck> {
 export async function getRecommendations(userId: number, model: Model): Promise<RecResult> {
   if (!API_URL) return mockForUser(userId, model, SAMPLE_USERS.includes(userId));
   return get<RecResult>(`/api/recommend/${userId}?model=${model}`);
+}
+
+// Event mới của user ("I just played this"): backend gửi vào Kafka steam.web.events, feed được re-rank theo rule
+export async function postEvent(userId: number, appId: number, liked: boolean): Promise<void> {
+  if (!API_URL) return;
+  const res = await fetch(`${API_URL}/api/events`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: userId, app_id: appId, is_recommended: liked }),
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`API /api/events -> ${res.status}`);
+}
+
+export async function clearEvents(userId: number): Promise<void> {
+  if (!API_URL) return;
+  await fetch(`${API_URL}/api/users/${userId}/events`, { method: "DELETE", cache: "no-store" });
 }
 
 // Một game trong catalog; null nếu app_id không có

@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { GameImage } from "@/components/GameImage";
 import { GameTile } from "@/components/GameTile";
 import { Rating } from "@/components/Rating";
+import { playedGame } from "@/app/actions";
 import { getGame, getSimilar, normTag, steamStoreUrl, USING_MOCK } from "@/lib/api";
 import { formatPrice } from "@/lib/format";
 
@@ -34,7 +35,18 @@ export default async function GamePage({ params }: PageProps<"/game/[app_id]">) 
     <div className="w-full px-6 py-8 lg:px-10">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h1 className="text-2xl font-semibold">{game.title}</h1>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          {/* event mới -> Kafka -> Discovery Feed bỏ game này và ưu tiên game cùng tag (re-rank theo rule) */}
+          <form action={playedGame.bind(null, game.app_id, true)}>
+            <button type="submit" className="rounded-[3px] bg-accent px-4 py-2 text-[13px] text-white hover:bg-accent-hover">
+              I just played this 👍
+            </button>
+          </form>
+          <form action={playedGame.bind(null, game.app_id, false)}>
+            <button type="submit" className={btn}>
+              Played, didn&apos;t like it 👎
+            </button>
+          </form>
           {topTags && (
             <Link href={`/browse?tags=${topTags}`} className={btn}>
               Browse these tags
