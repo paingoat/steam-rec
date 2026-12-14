@@ -46,7 +46,8 @@ export interface RerankEvent {
   title: string;
   is_recommended: boolean;
   ts: string | null;
-  source: string | null;
+  source: string | null; // "web" (button) or the Kafka topic it came from
+  via: string; // "kafka:steam.web.events" | "memory" (backend without Kafka)
 }
 
 export interface RecResult {

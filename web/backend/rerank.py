@@ -63,10 +63,13 @@ class EventStore:
         with self._lock:
             return list(self._d.get(int(user_id), ()))
 
-    def clear(self, user_id: int) -> int:
+    def clear(self, user_id: int, event_id: str | None = None) -> int:
         with self._lock:
             q = self._d.pop(int(user_id), None)
-            return len(q or ())
+            ev = self._seen.pop(event_id or "", None)
+        if ev is not None:
+            ev.set()
+        return len(q or ())
 
     def expect(self, event_id: str) -> threading.Event:
         ev = threading.Event()
@@ -80,21 +83,35 @@ class EventStore:
 
 
 class KafkaBridge:
-    """Producer for POST /api/events and a consumer thread that feeds the EventStore."""
+    """Producer for POST /api/events and a consumer thread that feeds the EventStore.
 
-    def __init__(self, bootstrap: str, store: EventStore, with_reviews: bool = False):
-        from confluent_kafka import Consumer, Producer
+    steam.web.events is read from the beginning: it is the durable log of the web's events (a restarted backend
+    gets them back; {"type": "clear"} events replay "Reset activity"). steam.reviews (optional) is read from its end:
+    only reviews arriving while the backend runs count."""
+
+    def __init__(self, bootstrap: str, store: EventStore, with_reviews: bool = False, ready_timeout: float = 15.0):
+        from confluent_kafka import OFFSET_BEGINNING, OFFSET_END, Consumer, Producer
 
         self.bootstrap, self.store = bootstrap, store
         self.topics = [TOPIC] + (["steam.reviews"] if with_reviews else [])
         self.producer = Producer({"bootstrap.servers": bootstrap, "linger.ms": 0, "acks": "1"})
         self.consumer = Consumer({"bootstrap.servers": bootstrap, "group.id": f"web-rerank-{uuid.uuid4().hex[:8]}",
-                                  "auto.offset.reset": "latest", "enable.auto.commit": False})
-        self.consumer.subscribe(self.topics)
+                                  "auto.offset.reset": "earliest", "enable.auto.commit": False})
+        self.ready = threading.Event()
+
+        def on_assign(consumer, partitions):
+            for p in partitions:
+                p.offset = OFFSET_BEGINNING if p.topic == TOPIC else OFFSET_END
+            consumer.assign(partitions)
+            self.ready.set()
+
+        self.consumer.subscribe(self.topics, on_assign=on_assign)
         self._stop = threading.Event()
         self.thread = threading.Thread(target=self._run, name="web-rerank-consumer", daemon=True)
         self.errors = 0
         self.thread.start()
+        if not self.ready.wait(ready_timeout):   # partitions not assigned yet: events sent now may wait a little
+            LOG.warning("kafka consumer not assigned after %.0f s", ready_timeout)
 
     def _run(self) -> None:
         while not self._stop.is_set():
@@ -109,9 +126,15 @@ class KafkaBridge:
                 continue
             try:
                 e = json.loads(msg.value())
-                if e.get("user_id") is None or e.get("app_id") is None:
+                if e.get("user_id") is None:
+                    continue
+                if e.get("type") == "clear":
+                    self.store.clear(int(e["user_id"]), e.get("event_id"))
+                    continue
+                if e.get("app_id") is None:
                     continue
                 e.setdefault("source", msg.topic())
+                e["via"] = f"kafka:{msg.topic()}"
                 self.store.add(e)
             except (ValueError, TypeError):
                 continue

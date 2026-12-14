@@ -60,7 +60,7 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
               {" "}
               · {res.rerank.moved} games re-ranked by tag similarity
               {res.rerank.removed.length > 0 && ` · ${res.rerank.removed.length} played game removed`}
-              {" "}(rule-based, on top of the precomputed list; via {res.rerank.events[0]?.source ?? "?"})
+              {" "}(rule-based, on top of the precomputed list; via {res.rerank.events[0]?.via ?? "?"})
             </span>
           </div>
           <form action={resetActivity}>

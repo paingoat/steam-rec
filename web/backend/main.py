@@ -190,7 +190,8 @@ def event_row(e: dict) -> dict:
     games = state["demo"].games
     a = int(e["app_id"])
     return {"app_id": a, "title": games.at[a, "title"] if a in games.index else str(a),
-            "is_recommended": bool(e.get("is_recommended", True)), "ts": e.get("ts"), "source": e.get("source")}
+            "is_recommended": bool(e.get("is_recommended", True)), "ts": e.get("ts"), "source": e.get("source"),
+            "via": e.get("via", "memory")}
 
 
 class EventIn(BaseModel):
@@ -211,7 +212,7 @@ def post_event(ev: EventIn) -> dict:
     bridge = state.get("kafka")
     t0 = time.perf_counter()
     if bridge is None:
-        state["events"].add({**e, "source": "web (memory)"})
+        state["events"].add({**e, "via": "memory"})
         return {"ok": True, "via": "memory", "consumed": True, "ms": 0.0, "event": event_row(e)}
     waiter = state["events"].expect(e["event_id"])
     try:
@@ -230,7 +231,21 @@ def user_events(user_id: int) -> list[dict]:
 
 @app.delete("/api/users/{user_id}/events")
 def clear_events(user_id: int) -> dict:
-    return {"cleared": state["events"].clear(user_id)}
+    """Xoá event của user. Có Kafka: ghi một event {"type": "clear"} vào topic (log bền, backend khởi động lại cũng
+    thấy) rồi chờ consumer đọc lại; không có Kafka: xoá trong bộ nhớ."""
+    bridge = state.get("kafka")
+    n = len(state["events"].get(user_id))
+    if bridge is None:
+        state["events"].clear(user_id)
+        return {"cleared": n, "via": "memory"}
+    e = {"type": "clear", "user_id": user_id, "event_id": uuid.uuid4().hex,
+         "ts": datetime.now(UTC).isoformat(timespec="seconds")}
+    waiter = state["events"].expect(e["event_id"])
+    try:
+        bridge.send(e)
+    except Exception as err:
+        raise HTTPException(503, f"kafka unavailable: {err}") from err
+    return {"cleared": n, "via": "kafka", "consumed": waiter.wait(3.0)}
 
 
 @app.get("/api/games")

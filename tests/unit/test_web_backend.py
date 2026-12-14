@@ -131,5 +131,5 @@ def test_event_reranks_and_removes_played_game(sclient):
     frozen = sclient.get("/api/recommend/7", params={"rerank": False}).json()
     assert [i["app_id"] for i in frozen["items"]] == [103, 102, 101] and "rerank" not in frozen
     assert len(sclient.get("/api/users/7/events").json()) == 2
-    assert sclient.delete("/api/users/7/events").json() == {"cleared": 2}
+    assert sclient.delete("/api/users/7/events").json() == {"cleared": 2, "via": "memory"}
     assert sclient.post("/api/events", json={"user_id": 7, "app_id": 5}).status_code == 404
