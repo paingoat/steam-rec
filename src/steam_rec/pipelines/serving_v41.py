@@ -1,0 +1,266 @@
+"""v4-serving: the unified serving bundle v4.1, read by the web demo, the CLI demo and the Kafka stream job.
+
+One snapshot (protocol B: fit on train+val, frozen at t_test), one user set (the 100k users of the v4 full view),
+one extended catalog, one registry of systems. Every list is rebuilt from the stored protocol-B test candidates
+(no fit), and its offline ndcg@K (warm, full, cold) must equal the v4 report (metrics.json, B) to SERVING_TOL.
+
+artifacts/<run>/serving_v41/
+  manifest.json          version, run_id, protocol, cutoff, users, K, models{...}, files{sha256, bytes}
+  users.parquet          user_id int64, sorted: the user set (row order of the dense matrices the loader builds)
+  topk/<model>.parquet   user_id, app_id, rank, model (one file per model, loaded lazily by the serving layer)
+  catalog.parquet        extended catalog: app_id, item_idx, title, rating, positive_ratio, price_final, tags,
+                         genres, indexed, avail
+  cb_x_tag.npz           TF-IDF of tag tokens over the extended catalog (rows = item_idx), L2-normalised
+  cb_tag_idf.npy, cb_tag_vocab.json
+  popularity.parquet     app_id, pop_all (positives before t_test), pop_30d (last 30 days before t_test)
+
+Adding a system = one entry in SERVING_V41 (+ its candidates); the web and the stream job read the manifest."""
+
+from __future__ import annotations
+
+import json
+import re
+
+import numpy as np
+import pandas as pd
+
+from steam_rec.common.logging import LOG, phase
+from steam_rec.pipelines import eval_v4 as v4
+from steam_rec.pipelines import modeling_v3 as v3
+from steam_rec.pipelines.runner import Ctx
+
+VERSION = "v4.1"
+OUT = "serving_v41"
+SERVING_TOL = 1e-5
+VIEWS = ("warm", "full", "cold")
+
+# name -> label, group, description, build (own:<cand model> | h1 | h1_new_hot), gate (metrics.json B row)
+_OWN = lambda m: {"build": f"own:{m}", "gate": m}
+SERVING_V41: dict[str, dict] = {
+    "h1": {"label": "H1 · SASRec + EASE", "group": "hybrid", "default": True, "build": "h1",
+           "gate": "★ v4.0 = H1(sasrec+0.25·ease)",
+           "description": "Weighted reciprocal-rank fusion of the SASRec (1.0) and EASE (0.25) lists. "
+                          "Chosen on validation: the v4.1 default."},
+    "h1_new_hot": {"label": "H1 + new-hot slot", "group": "hybrid", "build": "h1_new_hot",
+                   "gate": v4.label(v4.NEW_HOT_SLOT),
+                   "description": f"H1 with its last slot given to the most reviewed new release of the last "
+                                  f"{v4.NEW_HOT_DAYS} days that the user has not seen (option C, behind a flag)."},
+    "sasrec": {"label": "SASRec", "group": "collaborative", **_OWN("sasrec"),
+               "description": "Self-attentive sequential model over the user's ordered positive reviews. "
+                              "Best single model."},
+    "ease": {"label": "EASE", "group": "collaborative", **_OWN("ease"),
+             "description": "Closed-form item-item linear autoencoder on the user x game matrix (lambda = 300)."},
+    "ials": {"label": "iALS", "group": "collaborative", **_OWN("ials"),
+             "description": "Implicit alternating least squares (GPU, implicit library), playtime confidence."},
+    "two_tower": {"label": "Two-Tower", "group": "collaborative", **_OWN("two_tower"),
+                  "description": "User and item towers (ID + MiniLM text), sampled softmax; also scores new games."},
+    "cb_ext": {"label": "Content: tags + text", "group": "content", **_OWN("cb_ext"),
+               "description": "User profile = weighted sum of TF-IDF tags and MiniLM text of the games played; "
+                              "scores new games from content alone."},
+    "cb_emb_ext": {"label": "Content: MiniLM kNN", "group": "content", **_OWN("cb_emb_ext"),
+                   "description": "Item kNN on MiniLM text embeddings + tags over the extended catalog."},
+    "two_tower_cold_fx": {"label": "Two-Tower (cold, fixed epochs)", "group": "content",
+                          **_OWN("two_tower_cold_fx"),
+                          "description": "Two-Tower with ID dropout 0.5 so the content path also serves new games."},
+    "two_tower_cold": {"label": "Two-Tower (cold, early stop)", "group": "content", **_OWN("two_tower_cold"),
+                       "description": "Two-Tower with ID dropout 0.5, early stopping on warm validation."},
+    "pop_recent_ext": {"label": "Popular 30 days", "group": "popularity", **_OWN("pop_recent_ext"),
+                       "description": "Positive reviews of the last 30 days over the extended catalog "
+                                      "(new games included)."},
+    "pop_recent": {"label": "Popular 30 days (indexed)", "group": "popularity", **_OWN("pop_recent"),
+                   "description": "Positive reviews of the last 30 days, games of the CF index only."},
+    "als_spark": {"label": "ALS (Spark, legacy)", "group": "legacy", **_OWN("als_spark"),
+                  "description": "Spark MLlib implicit ALS (v2 baseline), refit on train+val. No new games."},
+    "cb_tfidf": {"label": "CB TF-IDF (Spark, legacy)", "group": "legacy", **_OWN("cb_tfidf"),
+                 "description": "v2 content baseline: item kNN on TF-IDF tags + description. No new games."},
+    "popularity_all": {"label": "Popularity all-time (legacy)", "group": "legacy", **_OWN("popularity_all"),
+                       "description": "v2 baseline: positive reviews of all time before the cut-off."},
+}
+GROUP_ORDER = ["hybrid", "collaborative", "content", "popularity", "legacy"]
+
+
+def build_systems(c: dict, new_hot_side, names=None) -> dict[str, np.ndarray]:
+    """{name: [n_users, K] item_idx} for the registry entries whose candidates are present."""
+    base = v4.base_list(c, v4.V40) if "sasrec" in c and "ease" in c else None
+    out = {}
+    for name in names or SERVING_V41:
+        b = SERVING_V41[name]["build"]
+        if b.startswith("own:"):
+            if b[4:] in c:
+                out[name] = v4.own_top(c[b[4:]])
+        elif b == "h1" and base is not None:
+            out[name] = base
+        elif b == "h1_new_hot" and base is not None:
+            out[name] = v4.apply_hybrid(v4.NEW_HOT_SLOT, c, base, new_hot_side(base))
+    return out
+
+
+def gate(tops: dict[str, np.ndarray], sp: v4.Split, report: dict) -> dict:
+    """Offline ndcg@K (warm, full, cold) of each exported list vs the v4 report (protocol B, test)."""
+    out = {}
+    for m, top in tops.items():
+        row = report.get(SERVING_V41[m]["gate"])
+        got = {v: round(v4._view_ndcg(top, sp, v), 6) for v in VIEWS}
+        if row is None:
+            out[m] = {"ndcg": got, "report": None, "ok": False}
+            continue
+        want = {v: row[f"{v}_ndcg@{v4.K}"]["mean"] for v in VIEWS}
+        out[m] = {"ndcg": got, "report": want, "ok": all(abs(got[v] - want[v]) <= SERVING_TOL for v in VIEWS),
+                  "recall@20_full": row[f"full_recall@{v4.K}"]["mean"] if f"full_recall@{v4.K}" in row else None}
+    return out
+
+
+_TOK = re.compile(r"[^a-z0-9]+")
+
+
+def _tok(x, prefix: str = "") -> str:
+    return prefix + _TOK.sub("_", str(x).strip().lower())
+
+
+def tag_tokens(row) -> list[str]:
+    """Same normalisation as the v2 CB (models.cb_tfidf.tag_tokens): tags as is, genres g_*, categories c_*."""
+    toks = []
+    for col, prefix in (("tags", ""), ("genres", "g_"), ("categories", "c_")):
+        vals = row.get(col) if hasattr(row, "get") else None
+        if vals is None or (isinstance(vals, float) and np.isnan(vals)):
+            continue
+        toks += [_tok(t, prefix) for t in vals if str(t).strip()]
+    return list(dict.fromkeys(t for t in toks if t.strip("_")))
+
+
+def tag_matrix(cat: pd.DataFrame, min_df: int = 2):
+    """cat sorted by item_idx -> (X L2-normalised binary TF-IDF CSR [n, V], idf [V], vocab). Spark IDF formula
+    log((m+1)/(df+1)) as in the v2 CB, so Demo.for_new_user keeps its behaviour."""
+    from scipy import sparse
+
+    from steam_rec.models.cb_tfidf import l2_rows
+
+    docs = [tag_tokens(r) for r in cat.to_dict("records")]
+    df: dict[str, int] = {}
+    for d in docs:
+        for t in d:
+            df[t] = df.get(t, 0) + 1
+    vocab = sorted((t for t, n in df.items() if n >= min_df), key=lambda t: (-df[t], t))
+    col = {t: i for i, t in enumerate(vocab)}
+    rows, cols = [], []
+    for i, d in enumerate(docs):
+        for t in d:
+            if t in col:
+                rows.append(i)
+                cols.append(col[t])
+    m = len(docs)
+    x = sparse.csr_matrix((np.ones(len(rows), np.float32), (rows, cols)), shape=(m, max(1, len(vocab))))
+    idf = np.log((m + 1) / (np.array([df[t] for t in vocab], np.float64) + 1)).astype(np.float32)
+    return l2_rows(x @ sparse.diags(idf)).astype(np.float32).tocsr(), idf, vocab
+
+
+def _catalog(ctx: Ctx) -> pd.DataFrame:
+    from pyspark.sql import functions as F
+
+    cat = ctx.read(ctx.silver("game_catalog"))
+    items = ctx.read(ctx.art(v4.NS, "inputs", "items"))
+    keep = [c for c in ("app_id", "title", "rating", "positive_ratio", "price_final", "tags", "categories")
+            if c in cat.columns]
+    icols = ["item_idx", "app_id", "cold"] + [c for c in ("genres", "avail") if c in items.columns]
+    df = (cat.select(*keep).join(items.select(*icols), "app_id")
+          .withColumn("indexed", ~F.col("cold")).drop("cold").toPandas())
+    return df.sort_values("item_idx").reset_index(drop=True)
+
+
+def _popularity(d: v4.V4Data, cutoff: int) -> pd.DataFrame:
+    from steam_rec.models.pop_recent import scores_ext
+
+    daily = d.daily()
+    before = daily[daily["day"] < cutoff]
+    pop_all = np.bincount(before["item_idx"].to_numpy(), weights=before["n"].to_numpy(np.float64), minlength=d.n_ext)
+    pop_30 = scores_ext(daily, cutoff, v4.NEW["pop_recent_ext"]["days"], d.n_ext)
+    return pd.DataFrame({"item_idx": np.arange(d.n_ext), "pop_all": pop_all.astype(np.float32),
+                         "pop_30d": pop_30.astype(np.float32)})
+
+
+def run_v4_serving(ctx: Ctx) -> dict:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    from steam_rec.common.run_id import git_commit
+    from steam_rec.models.gpu_common import lake_path
+    from steam_rec.storage.store import sha256_file
+
+    d = v4._v4(ctx)
+    sp = d.split["test"]
+    c = v4._cands(ctx, "B", "test")
+    glob = v4.new_hot_global(d.daily(), d.cut["test"], v4.NEW_HOT_DAYS, d.rel())
+    with phase("v4.serving.systems"):
+        tops = build_systems(c, lambda base: {v4.NEW_HOT_SLOT["src"]: v4.personal_list(glob, sp.masks, base)})
+    missing = [m for m in SERVING_V41 if m not in tops]
+    report = ctx.get_json(ctx.art(v4.NS, "report", "metrics.json"))["B"]
+    g = gate(tops, sp, report)
+    LOG.info("v4 serving gate: %s (missing: %s)", {m: x["ok"] for m, x in g.items()}, missing)
+    if not v4.DRY and (missing or not all(x["ok"] for x in g.values())):
+        raise RuntimeError(f"v4-serving lists do not reproduce the v4 report: missing={missing} "
+                           f"{ {m: x for m, x in g.items() if not x['ok']} }")
+
+    rows = np.flatnonzero(sp.flags["full"])
+    umap = ctx.read(ctx.gold("id_map_users")).select("user_idx", "user_id").toPandas()
+    user_ids = umap.set_index("user_idx")["user_id"]
+    app_ids = d.items.set_index("item_idx")["app_id"]
+    out = lake_path(ctx, ctx.art(OUT))
+    (out / "topk").mkdir(parents=True, exist_ok=True)
+    users = np.sort(user_ids.loc[sp.users[rows]].to_numpy(np.int64))
+    pq.write_table(pa.table({"user_id": pa.array(users, pa.int64())}), out / "users.parquet", compression="zstd")
+    schema = pa.schema([("user_id", pa.int64()), ("app_id", pa.int32()), ("rank", pa.int16()), ("model", pa.string())])
+    models, files = {}, {}
+    order = {m: i for i, m in enumerate(SERVING_V41)}
+    for m in sorted(tops, key=lambda x: order[x]):
+        top = tops[m][rows]
+        df = v3._topk_frame(sp.users[rows], top, user_ids, app_ids, m).sort_values(["user_id", "rank"], kind="stable")
+        f = f"topk/{m}.parquet"
+        pq.write_table(pa.Table.from_pandas(df[schema.names], schema=schema, preserve_index=False), out / f,
+                       compression="zstd")
+        e = SERVING_V41[m]
+        models[m] = {"label": e["label"], "group": e["group"], "default": bool(e.get("default")),
+                     "order": order[m], "description": e["description"], "file": f, "kafka": True,
+                     "rows": len(df), "users": int(df["user_id"].nunique()),
+                     "cold_share": round(float((top >= d.n_items).sum() / max(1, (top >= 0).sum())), 4),
+                     "offline_test_B": {**g[m]["ndcg"], "recall@20_full": g[m].get("recall@20_full")},
+                     "gate_ok": g[m]["ok"], "source": f"v4/cand/*_B_test.npz -> {e['build']}"}
+
+    with phase("v4.serving.catalog"):
+        cat = _catalog(ctx)
+        x, idf, vocab = tag_matrix(cat)
+        pop = _popularity(d, d.cut["test"])
+        cat = cat.merge(pop, on="item_idx", how="left")
+        assert (cat["item_idx"].to_numpy() == np.arange(len(cat))).all(), "catalog rows must be item_idx 0..n_ext-1"
+    from scipy import sparse
+
+    sparse.save_npz(out / "cb_x_tag.npz", x)
+    np.save(out / "cb_tag_idf.npy", idf)
+    (out / "cb_tag_vocab.json").write_text(json.dumps(vocab), encoding="utf-8")
+    pop_cols = ["app_id", "pop_all", "pop_30d"]
+    pq.write_table(pa.Table.from_pandas(cat[pop_cols], preserve_index=False), out / "popularity.parquet",
+                   compression="zstd")
+    cat_cols = [c for c in ("app_id", "item_idx", "title", "rating", "positive_ratio", "price_final", "tags",
+                            "genres", "categories", "indexed", "avail") if c in cat.columns]
+    if "avail" in cat.columns:
+        cat["avail"] = pd.to_datetime(cat["avail"]).dt.date
+    pq.write_table(pa.Table.from_pandas(cat[cat_cols], preserve_index=False), out / "catalog.parquet",
+                   compression="zstd")
+
+    for p in sorted(out.rglob("*")):
+        if p.is_file() and p.name != "manifest.json":
+            rel = p.relative_to(out).as_posix()
+            files[rel] = {"sha256": sha256_file(p), "bytes": p.stat().st_size}
+    t_test = ctx.cfg.split.t_test
+    default = next(m for m in models if models[m]["default"])
+    man = {"version": VERSION, "run_id": ctx.run_id, "git_commit": git_commit(), "k": v4.K, "cutoff": t_test,
+           "protocol": (f"B: fit on train+val (< {t_test}), mask = items reviewed before {t_test}, top-{v4.K} over "
+                        f"the extended catalog (games available before {t_test}) for the {len(users)} users of the "
+                        "v4 full view (test)"),
+           "n_users": len(users), "n_indexed_items": d.n_items, "n_ext_items": d.n_ext, "default_model": default,
+           "groups": GROUP_ORDER, "models": models, "catalog_rows": len(cat), "cb_vocab": len(vocab),
+           "files": files}
+    (out / "manifest.json").write_text(json.dumps(man, indent=2, default=str), encoding="utf-8")
+    LOG.info("v4 serving bundle: %d models, %d users, %.1f MB", len(models), len(users),
+             sum(f["bytes"] for f in files.values()) / 1e6)
+    return {"models": len(models), "users": len(users), "gate": {m: x["ok"] for m, x in g.items()},
+            "mb": round(sum(f["bytes"] for f in files.values()) / 1e6, 1)}
