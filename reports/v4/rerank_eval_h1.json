@@ -1,0 +1,15 @@
+{
+  "k": 10,
+  "top_tags": 5,
+  "models": {
+    "h1": {
+      "events": 153695,
+      "events_with_history": 50381,
+      "hit@20_frozen": 0.169173,
+      "hit@10_frozen": 0.108169,
+      "hit@10_rerank_lam0.003": 0.108937,
+      "hit@10_rerank_lam0.01": 0.108943,
+      "hit@10_rerank_lam0.03": 0.108039
+    }
+  }
+}

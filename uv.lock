@@ -993,6 +993,7 @@ stream = [
     { name = "streamlit" },
 ]
 web = [
+    { name = "confluent-kafka" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "uvicorn", extra = ["standard"] },
@@ -1024,6 +1025,7 @@ stream = [
     { name = "streamlit", specifier = ">=1.40" },
 ]
 web = [
+    { name = "confluent-kafka", specifier = ">=2.6" },
     { name = "fastapi", specifier = ">=0.165.0" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0" },

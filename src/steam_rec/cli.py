@@ -156,8 +156,8 @@ def run_cmd(
 def demo_cmd(
     user_id: int = typer.Option(None, "--user-id"),
     tags: str = typer.Option(None, "--tags", help="cold-start: comma-separated tags, e.g. 'RPG,Indie'"),
-    model: str = typer.Option(None, "--model", help="v4.1 (data/replay, default h1): h1 | h1_new_hot | sasrec | ease"
-                              " | pop_recent_ext; v2 legacy: als | cb | popularity"),
+    model: str = typer.Option(None, "--model", help="any system of the serving bundle (data/serving/v4.1/manifest.json"
+                              ", default h1), e.g. h1 | h1_new_hot | sasrec | ease | als_spark | cb_tfidf"),
     exclude: str = typer.Option(None, "--exclude", help="comma-separated app_ids the user already reviewed"),
     k: int = typer.Option(10, "-k"),
     run_id: str = typer.Option(None, "--run-id"),
@@ -165,11 +165,11 @@ def demo_cmd(
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """Offline recommendations from precomputed artifacts (works with Colab off)."""
-    from steam_rec.serving.demo import Demo, pretty
+    from steam_rec.serving.demo import open_demo, pretty
     from steam_rec.storage.store import get_store
 
     cfg = load_config(env)
-    d = Demo(cfg, get_store(cfg), run_id, k)
+    d = open_demo(cfg, get_store(cfg), run_id, k)
     if user_id is None and not tags:
         raise typer.BadParameter("give --user-id or --tags")
     excl = [int(a) for a in exclude.split(",") if a.strip()] if exclude else None

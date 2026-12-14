@@ -16,7 +16,9 @@ from pathlib import Path
 import pyarrow.dataset as ds
 
 HITRATE = Path("data/stream/hitrate")
-MANIFEST = Path("data/replay/stream_manifest.json")
+# serving bundle v4.1 when fetched (scripts/demo/fetch_serving.py), else the older data/replay layout
+SERVING_MANIFEST = Path("data/serving/v4.1/manifest.json")
+MANIFEST = SERVING_MANIFEST if SERVING_MANIFEST.exists() else Path("data/replay/stream_manifest.json")
 
 
 def stream_totals(path: Path) -> dict[tuple[str, str], tuple[int, int]]:

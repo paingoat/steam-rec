@@ -1,8 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { DATASET, METRICS, MODELS, NOTES, PIPELINE, RUN } from "@/lib/report";
+import { getModels } from "@/lib/api";
+import { CONTENT_TAGS, DATASET, NOTES, PIPELINE, RUN } from "@/lib/report";
+import type { ModelInfo } from "@/lib/types";
 
 export const metadata: Metadata = { title: "About" };
+
+type Row = { name: string; label: string; group: string; warm: number | null; full: number | null;
+  cold: number | null; recall20: number | null; hitRate: number | null };
 
 const COLS = [
   { key: "warm", label: "NDCG@20 warm" },
@@ -14,10 +19,21 @@ const COLS = [
 
 type Col = (typeof COLS)[number]["key"];
 
-const best = (key: Col) => Math.max(...METRICS.map((m) => m[key]));
+const toRow = (m: ModelInfo): Row => ({
+  name: m.name, label: m.label + (m.default ? " (default)" : ""), group: m.group,
+  warm: m.offline_test_B?.warm ?? null, full: m.offline_test_B?.full ?? null, cold: m.offline_test_B?.cold ?? null,
+  recall20: m.offline_test_B?.["recall@20_full"] ?? null, hitRate: m.hit_rate,
+});
 
-// Giới thiệu project: dữ liệu, pipeline, model và kết quả benchmark (dùng khi thuyết trình)
-export default function AboutPage() {
+// Giới thiệu project: dữ liệu, pipeline, model và kết quả benchmark (dùng khi thuyết trình).
+// Model và số liệu lấy từ manifest của serving bundle (GET /api/models), không chép tay.
+export default async function AboutPage() {
+  const ms = await getModels();
+  const rows = ms.models.map(toRow);
+  const best = (key: Col) => Math.max(...rows.map((r) => r[key] ?? -1));
+  const ref = rows.find((r) => r.name === "sasrec")?.full ?? null;
+  const delta = (r: Row) =>
+    r.name === "sasrec" || ref === null || r.full === null ? "—" : `${r.full - ref >= 0 ? "+" : ""}${(r.full - ref).toFixed(4)}`;
   return (
     <div className="w-full px-6 py-10 lg:px-10">
       <h1 className="text-2xl font-semibold">How the recommendations are made</h1>
@@ -53,21 +69,36 @@ export default function AboutPage() {
 
       <h2 className="mt-12 text-xl font-semibold">Models</h2>
       <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {MODELS.map((m) => (
-          <div key={m.key} className="flex flex-col rounded-[4px] bg-bg-deep p-4">
-            <div className="text-[15px] font-semibold">{m.name}</div>
-            <p className="mt-2 text-[13px] leading-relaxed text-muted">{m.how}</p>
+        {ms.models.map((m) => (
+          <div key={m.name} className="flex flex-col rounded-[4px] bg-bg-deep p-4">
+            <div className="text-[15px] font-semibold">
+              {m.label}
+              {m.default && <span className="ml-2 text-[12px] font-normal text-positive">default</span>}
+            </div>
+            <p className="mt-2 text-[13px] leading-relaxed text-muted">{m.description}</p>
             <p className="mt-auto pt-3 text-[12px]">
-              <span className="text-muted">Used in: </span>
-              <span className="text-link">{m.usedIn}</span>
+              <span className="text-muted">Group: </span>
+              <span className="text-link">{m.group}</span>
+              <span className="text-muted"> · Discovery Feed model </span>
+              <Link href={`/discover?model=${m.name}`} className="font-mono text-link hover:underline">
+                {m.name}
+              </Link>
             </p>
           </div>
         ))}
+        <div className="flex flex-col rounded-[4px] bg-bg-deep p-4">
+          <div className="text-[15px] font-semibold">{CONTENT_TAGS.name}</div>
+          <p className="mt-2 text-[13px] leading-relaxed text-muted">{CONTENT_TAGS.how}</p>
+          <p className="mt-auto pt-3 text-[12px]">
+            <span className="text-muted">Used in: </span>
+            <span className="text-link">{CONTENT_TAGS.usedIn}</span>
+          </p>
+        </div>
       </div>
 
       <h2 className="mt-12 text-xl font-semibold">Test results</h2>
       <p className="mt-1 text-[12px] text-muted">
-        Run <span className="font-mono">{RUN.id}</span> · {RUN.evalUsers.toLocaleString("en-US")} evaluation users ·{" "}
+        Run <span className="font-mono">{ms.run_id}</span> · {RUN.evalUsers.toLocaleString("en-US")} evaluation users ·{" "}
         {RUN.hardware}
       </p>
       <p className="mt-1 text-[12px] text-muted">
@@ -87,22 +118,22 @@ export default function AboutPage() {
             </tr>
           </thead>
           <tbody>
-            {METRICS.map((m) => (
-              <tr key={m.model} className="border-b border-border/50 last:border-0">
-                <td className="px-4 py-3 font-semibold">{m.model}</td>
+            {rows.map((m) => (
+              <tr key={m.name} className="border-b border-border/50 last:border-0">
+                <td className="px-4 py-3 font-semibold">{m.label}</td>
                 {COLS.map((c) => {
                   const v = m[c.key];
-                  const top = v === best(c.key);
+                  const top = v !== null && v === best(c.key);
                   return (
                     <td
                       key={c.key}
                       className={`px-4 py-3 text-right font-mono ${top ? "font-semibold text-positive" : "text-text"}`}
                     >
-                      {v.toFixed(4)}
+                      {v === null ? "—" : v.toFixed(4)}
                     </td>
                   );
                 })}
-                <td className="px-4 py-3 text-right font-mono text-text">{m.delta}</td>
+                <td className="px-4 py-3 text-right font-mono text-text">{delta(m)}</td>
               </tr>
             ))}
           </tbody>

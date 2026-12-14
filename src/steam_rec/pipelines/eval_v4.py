@@ -35,6 +35,8 @@ VAL_USERS = 2000 if DRY else 20000
 COLD_SOURCES = ["cb_ext", "cb_emb_ext", "two_tower", "two_tower_cold", "two_tower_cold_fx", "pop_recent_ext"]
 V4_MODELS = ["sasrec", "ease", "cb_ext", "two_tower_cold", "pop_recent_ext", "pop_recent", "ials",
              "two_tower", "cb_emb_ext", "two_tower_cold_fx"]
+LEGACY_MODELS = ["popularity_all", "cb_tfidf", "als_spark"]   # v2 Spark models, protocol B only (eval_v4_legacy)
+CAND_MODELS = V4_MODELS + LEGACY_MODELS
 NEW = {"cb_ext": {"w_tag": 1.0, "w_emb": 0.5}, "pop_recent_ext": {"days": 30}}
 SAVE_STATE = {"two_tower", "two_tower_cold_fx", "sasrec"}   # torch weights kept (v4/weights/) when these are fit
 REF = "sasrec"
@@ -705,7 +707,7 @@ V40 = {"family": "H1_rrf", "w_ease": 0.25, "w_tt": 0.0}      # selection of the 
 
 
 def _cands(ctx: Ctx, proto: str, split: str) -> dict:
-    return {m: load_cand(ctx, _cand_key(ctx, m, proto, split)) for m in V4_MODELS
+    return {m: load_cand(ctx, _cand_key(ctx, m, proto, split)) for m in CAND_MODELS
             if ctx.store.exists(_cand_key(ctx, m, proto, split))}
 
 

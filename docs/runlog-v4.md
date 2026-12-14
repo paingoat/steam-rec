@@ -143,3 +143,40 @@ CU: < 0,05 (152,90 → 152,86). Bundle: 10 triệu dòng, 13,1 MB; catalog 46.41
   (46 batch, driver 1,5 GB, không bật `kafka-ui` vì RAM trống chỉ khoảng 5 GB) → `check_reference.py`:
   **exact match** cho cả 5 hệ và mọi tuần. Image Spark job 1,67 GB, Kafka 4.1.0. Đã tắt stack sau khi chạy (`data/stream/` giữ lại cho dashboard).
 
+
+## Serving bundle v4.1 + model legacy theo protocol B (14/12/2026)
+
+Mục tiêu: một bundle phục vụ duy nhất cho web, CLI và Kafka (`serving_v41/`, 15 hệ, mỗi model một file), chạy lại 3
+model Spark của v2 (ALS, CB TF-IDF, popularity toàn thời gian) theo protocol B v4.1. Nhánh `feat/serving-v41`, profile
+`quan`, session `steam-rec-v4`, VM CPU high-mem (0,26 CU/giờ), trần 2 CU.
+`VER=v4 COLAB_GPU=cpu COLAB_HIGHMEM=1 V4_CU_CAP=2 PHASES="v4.dry3 v4.legacy v4.report3 v4.serving" scripts/colab/overnight.sh`
+
+| Mốc | Phase | Trạng thái | Ghi chú |
+|---|---|---|---|
+| 16:38 | VM | xong | CPU high-mem có ngay lượt đầu. Số dư 152,86 CU. |
+| 16:40 | Drive | xong | OAuth Drive qua Chrome (quan), không bị hỏi 2FA. |
+| 16:41 | v4.dry3 | đang chạy | Silver/Gold khôi phục trong 40 s, đang chép artifact từ Drive. |
+| 16:51 | v4.dry3 | lỗi → sửa | Legacy dry qua (popularity warm 0,0225, CB 0,0244 trên 2k user), report qua; v4-serving lỗi StopIteration khi thiếu h1 (dry không có EASE). Sửa fallback model mặc định, chạy lại. |
+| 16:53 | v4.dry3 | xong | Chạy lại: legacy (marker có sẵn), report và serving dry qua; gate dry của 10 hệ có candidate đều khớp. CU 0,1. |
+| 16:55 | v4.legacy | đang chạy | `popularity_all`: warm 0,023733 = v3 B 0,023733 (lệch 5e-7, gate qua); full 0,020173. |
+| 16:57 | v4.legacy | thiếu ALS | `cb_tfidf`: warm 0,020491 = v3 0,020491 (gate qua); full 0,017425. **ALS không chạy**: biến `MODELS` của dry3 còn trong kernel (kernel giữ `os.environ` giữa các exec) nên phase chỉ thấy 2 model. Sẽ chạy lại với `MODELS` ghi rõ. |
+| 17:09 | v4.report3, v4.serving | thiếu ALS | Report3 qua: mọi dòng cũ của metrics.json giữ nguyên, thêm `cb_tfidf`, `popularity_all`. Serving: 14 hệ qua gate, dừng vì thiếu `als_spark` (đúng thiết kế). Sửa phase, chạy lại legacy → report3 → serving. |
+| 17:10 | v4.legacy | đang chạy | Kernel khởi động lại (code mới), `popularity_all` và `cb_tfidf` bỏ qua (đã có), Spark ALS refit train+val bắt đầu. balance: 152.70 CU. |
+| 17:32 | v4.legacy | xong | `als_spark` refit 22 phút: warm 0,05827 (v3 B 0,0581, lệch 0,00017 ≤ 0,002, gate qua), full 0,0498, cold 0. |
+| 17:41 | v4.report3 | xong | `metrics.json`: 40 dòng A và 40 dòng B cũ **không đổi**, thêm 3 dòng B legacy. `benchmark_v4.md` tải về dạng notebook (Jupyter), chuyển lại bằng `scripts/colab/md_from_download.py`. |
+| 17:44 | v4.serving | xong | Gate ndcg@20 warm/full/cold khớp `metrics.json` B (≤ 1e-5) cho **cả 15 hệ**. Bundle 48,2 MB, 100k user. |
+| 17:45 | — | VM đã dừng | `sessions` trống. Tổng **0,3 CU** (152,86 → 152,57). Tải về `data/inbox/serving/<run>-v41` (47 MB). |
+| 17:50 | verify (local) | xong | `verify_serving.py`: SHA, schema, 15 × 100k × 20 dòng; hit-rate tham chiếu của 5 hệ cũ **trùng từng hit** với bản 11/12 (h1 26.001, sasrec 25.182, ...). Lần đầu bị guard kill (ghép 30 triệu dòng), sửa thành từng hệ một. |
+
+Model legacy, protocol B (test, 100k user mỗi view):
+
+| Hệ | warm ndcg@20 | full ndcg@20 | cold | hit-rate Kafka | v3 B warm (gate) |
+|---|---|---|---|---|---|
+| als_spark | 0.0583 | 0.0498 | 0 | 0.1040 | 0.0581 (lệch 0.00017) |
+| popularity_all | 0.0237 | 0.0202 | 0 | 0.0450 | 0.0237 (lệch 5e-7) |
+| cb_tfidf | 0.0205 | 0.0174 | 0 | 0.0365 | 0.0205 (lệch 2e-7) |
+| 18:00 | HF | xong | `publish_serving.py` → `paingoat/steam-rec-demo/serving/v4.1/`; `fetch_serving.py` tải lại khớp SHA (47 MB). |
+| 18:10 | web | xong | Backend trên bundle thật: khởi động 0,83 s, RSS 331 MB lúc rảnh (trước: 874 MB với 5 hệ), khoảng 550 MB sau khi nạp mọi hệ; 4 vòng × 600 request song song không lỗi, RAM không tăng. Chrome: dropdown 15 hệ (5 nhóm), bảng About khớp benchmark, Similar Titles có game mới. |
+| 18:20 | Kafka E2E | xong | Producer 2.284.830 msg / 16,7 s; `stream_job --once` 46 batch (~45 s); `check_reference`: **exact match 15 hệ, mọi tuần**. |
+| 18:30 | re-rank | xong | "I just played this" → `steam.web.events` → consumer của backend: vòng đi-về 3,7 ms; backend khởi động lại vẫn khôi phục event từ topic; Reset gửi event `clear`. |
+| 18:40 | re-rank offline | xong | `streaming.rerank_eval` (H1): hit@20 đóng băng 0,1692 (= đáp án); hit@10 đóng băng 0,1082 → re-rank 0,1089 (λ 0,01), 0,1089 (λ 0,003), 0,1080 (λ 0,03). Tăng nhỏ, λ xem trên chính replay. |

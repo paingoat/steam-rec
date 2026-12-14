@@ -1,7 +1,28 @@
 // Khớp với output của steam_rec.serving.demo.Demo (xem docs/web-demo.md)
 
-// 5 hệ của v4.1 (top-20 tính sẵn, data/replay); h1 = SASRec + 0.25·EASE (weighted RRF) là hệ mặc định
-export type Model = "h1" | "h1_new_hot" | "sasrec" | "ease" | "pop_recent_ext";
+// Tên một hệ trong manifest của serving bundle v4.1 (GET /api/models); h1 = SASRec + 0.25·EASE là hệ mặc định.
+// Không hardcode danh sách: thêm model chỉ cần export bundle + manifest.
+export type Model = string;
+
+// Một mục registry của manifest (web/backend/main.py: model_info)
+export interface ModelInfo {
+  name: Model;
+  label: string;
+  group: string; // hybrid | collaborative | content | popularity | legacy
+  description: string;
+  default: boolean;
+  order: number;
+  offline_test_B: { warm: number; full: number; cold: number; "recall@20_full"?: number | null } | null;
+  hit_rate: number | null; // hit-rate tham chiếu khi phát lại replay Kafka
+  cold_share: number | null; // tỉ lệ game ngoài index CF trong top-20
+}
+
+export interface ModelsResponse {
+  default: Model;
+  run_id: string;
+  groups: string[];
+  models: ModelInfo[];
+}
 
 export interface RecItem {
   rank: number;
@@ -15,6 +36,18 @@ export interface RecItem {
   // Demo không trả 2 trường này; adapter của backend lấy thêm từ demo.games
   price_final?: number;
   positive_ratio?: number; // 0-100
+  // re-ranking theo event mới (web/backend/rerank.py): hạng trong list đóng băng trước khi sắp lại
+  prev_rank?: number;
+  boost?: number;
+}
+
+export interface RerankEvent {
+  app_id: number;
+  title: string;
+  is_recommended: boolean;
+  ts: string | null;
+  source: string | null; // "web" (button) or the Kafka topic it came from
+  via: string; // "kafka:steam.web.events" | "memory" (backend without Kafka)
 }
 
 export interface RecResult {
@@ -23,6 +56,7 @@ export interface RecResult {
   user_id?: number;
   run_id?: string;
   unknown_tags?: string[];
+  rerank?: { applied: boolean; moved: number; removed: number[]; events: RerankEvent[]; lambda: number };
 }
 
 // Một dòng của demo.games (catalog mở rộng, đủ tags, không cắt còn 5)

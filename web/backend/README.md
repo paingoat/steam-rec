@@ -1,23 +1,23 @@
 # steam-rec web backend
 
-FastAPI adapter around `steam_rec.serving.demo.Demo` (see `docs/web-demo.md`). It serves the API contract in
-`web/frontend/README.md`. Personal lists come from the v4.1 top-20 in `data/replay` (models `h1` (default),
-`h1_new_hot`, `sasrec`, `ease`, `pop_recent_ext`); cold-start by tags, similar games and the popularity fallback come
-from the v2 bundle in `data/lake`. Dependencies live in the `web` dependency group, not in `[project].dependencies`.
+FastAPI adapter around `steam_rec.serving` (see `docs/web-demo.md`). It serves the API contract in
+`web/frontend/README.md`. Everything comes from the **serving bundle v4.1** in `data/serving/v4.1`: personal lists of
+every system in the manifest (15 today, `h1` default, each system's top-20 loaded on first use), cold-start by tags and
+similar games over the extended catalog, the popularity fallback (last 30 days). Rule-based re-ranking from Kafka
+events lives in `rerank.py`. Dependencies live in the `web` dependency group, not in `[project].dependencies`.
 
 ```bash
 # from the repo root, once
-uv run --with huggingface_hub python scripts/demo/fetch_bundle.py   # data/lake
-uv run --with huggingface_hub python scripts/demo/fetch_stream.py   # data/replay
+uv run --with huggingface_hub python scripts/demo/fetch_serving.py   # data/serving/v4.1 (+ data/replay)
 
-# run (http://localhost:8000, docs at /docs)
+# run (http://localhost:8000, docs at /docs); add STEAM_REC_KAFKA=127.0.0.1:9094 to re-rank from Kafka events
 uv run --group web uvicorn main:app --app-dir web/backend --port 8000
 ```
 
 On Windows (PowerShell), `.\web\backend\run.ps1` does the same with auto-reload, from any folder.
 
-`Demo` is created once at startup (about 1.5 s, ~0.9 GB RAM), so the first request is not slow. The first start
-copies the v2 parquet files to `data/cache/<run_id>/`. Without `data/replay`, `/api/recommend/{user_id}` answers 503.
+`ServingDemo` is created once at startup (about 1 s, ~270 MB RSS; ~560 MB after every system and the tag queries have
+been used). Without `data/serving/v4.1` the backend falls back to the deprecated v2 bundle + `data/replay`.
 
 ## Windows
 
@@ -30,7 +30,12 @@ Windows machine). `find_run()` stays as a fallback: it scans `data/lake/artifact
 
 | var | default | meaning |
 |---|---|---|
-| `STEAM_REC_RUN_ID` | newest full run in `data/lake` | pin the v2 bundle run |
+| `STEAM_REC_SERVING_DIR` | `data/serving/v4.1` | serving bundle to load |
+| `STEAM_REC_TOPK_CACHE` | `6` | systems kept in memory (LRU of dense top-K matrices, ~8 MB each) |
+| `STEAM_REC_KAFKA` | unset | Kafka bootstrap for re-ranking events (`127.0.0.1:9094` from the host, `kafka:9092` in Docker); unset = events kept in memory |
+| `STEAM_REC_RERANK_LAMBDA` | `0.01` | weight of the tag-similarity boost |
+| `STEAM_REC_RERANK_REVIEWS` | unset | `1` = also read `steam.reviews` (replay) as events |
+| `STEAM_REC_RUN_ID` | newest full run in `data/lake` | deprecated fallback: pin the v2 bundle run |
 | `STEAM_REC_K_USER` | `20` | items per personal list (the new-hot slot of `h1_new_hot` is rank 20) |
 | `STEAM_REC_K` | `10` | items per similar / tag list |
 | `STEAM_REC_CORS` | `http://localhost:3000,http://127.0.0.1:3000` | allowed frontend origins (comma-separated) |
@@ -39,9 +44,12 @@ Windows machine). `find_run()` stays as a fallback: it scans `data/lake/artifact
 
 | Endpoint | Notes |
 |---|---|
-| `GET /api/health` | `run_id` (v4.1 lists), `cf_run_id` (v2 bundle), number of games/users, `k`, `k_user`, `models`, `default_model`, `known_sample` (4 users with a top-K, for the login page) |
+| `GET /api/health` | `run_id`, `version`, number of games/users, `k`, `k_user`, `models`, `default_model`, `known_sample` (4 users with a top-K, for the login page), `topk_cached`, `rerank` (Kafka on/off, events consumed) |
+| `GET /api/models` | the manifest registry: `name, label, group, description, default, order, offline_test_B {warm, full, cold, recall@20_full}, hit_rate, cold_share` |
 | `GET /api/users/{user_id}` | `{user_id, known}` |
-| `GET /api/recommend/{user_id}?model=h1\|h1_new_hot\|sasrec\|ease\|pop_recent_ext&exclude=730&exclude=570` | `demo.for_user`, default `h1`, `STEAM_REC_K_USER` items, `score: null`; unknown user → popularity fallback. Both drop the `exclude` app_ids (games the web knows the user reviewed). v2 models → 422 |
+| `GET /api/recommend/{user_id}?model=<any manifest model>&exclude=730&exclude=570&rerank=true` | `demo.for_user`, default `h1`, `STEAM_REC_K_USER` items, `score: null`; unknown user → popularity fallback. Both drop the `exclude` app_ids. Unknown model → 404 with the list. With events for the user (and `rerank` on): played games removed, list re-ranked, `prev_rank`/`boost` per item and a `rerank` block |
+| `POST /api/events` `{user_id, app_id, is_recommended}` | new event → Kafka `steam.web.events` (waits ≤ 3 s for the consumer) or memory |
+| `GET` / `DELETE /api/users/{user_id}/events` | the user's recent events / clear them |
 | `GET /api/recommend/tags?tags=a&tags=b` | `demo.for_new_user`, raw ("Open World") or normalized ("open_world") tags, or genre tokens (`g_rpg`) |
 | `GET /api/games/{app_id}` | row of the extended catalog (`demo.games`, 46,418 games incl. new releases, `indexed` flag) with all tags, 404 if unknown |
 | `GET /api/games/{app_id}/similar` | the game's tags → `for_new_user` with k+1, the game itself dropped |

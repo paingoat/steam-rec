@@ -1,5 +1,5 @@
 # steam-rec/web-backend: FastAPI demo (web/backend) on top of steam-rec-base + the locked `web` dependency group.
-# Reads the demo bundle from data/lake and the v4.1 top-20 from data/replay (both mounted read-only, env demo);
+# Reads the serving bundle v4.1 from data/serving (mounted read-only; web group includes confluent-kafka for re-ranking);
 # does not need Spark.
 FROM steam-rec-base
 RUN uv export --frozen --only-group web --no-hashes --no-emit-project -o /tmp/web.txt \

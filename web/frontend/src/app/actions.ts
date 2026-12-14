@@ -2,7 +2,8 @@
 
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { SESSION_COOKIE } from "@/lib/session";
+import { clearEvents, postEvent } from "@/lib/api";
+import { getUserId, SESSION_COOKIE } from "@/lib/session";
 
 export interface LoginState {
   error?: string;
@@ -29,4 +30,19 @@ export async function login(_prev: LoginState, formData: FormData): Promise<Logi
 export async function logout() {
   (await cookies()).delete(SESSION_COOKIE);
   redirect("/login");
+}
+
+// "I just played this" (liked = review tích cực) trên trang game: event -> Kafka -> feed re-rank theo rule
+export async function playedGame(appId: number, liked: boolean) {
+  const userId = await getUserId();
+  if (userId === null) redirect("/login");
+  await postEvent(userId, appId, liked);
+  redirect("/discover");
+}
+
+// Xoá các event của user (feed về lại list tính sẵn), giữ nguyên model đang xem
+export async function resetActivity(model: string) {
+  const userId = await getUserId();
+  if (userId !== null) await clearEvents(userId);
+  redirect(`/discover?model=${encodeURIComponent(model)}`);
 }
