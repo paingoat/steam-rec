@@ -41,14 +41,18 @@ dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute t
 
 ## Web demo (tạm thời) — đọc `docs/web-demo.md` trước khi làm
 
-- Thiết kế chính là pipeline batch trong `src/steam_rec/`. Phần web chỉ là lớp vỏ tạm thời quanh
-  `steam_rec.serving.demo.Demo`: code web đặt trong `web/`, **không sửa `src/steam_rec/`** hay các config pipeline.
-  Nếu cần API mới thì viết adapter trong `web/`, hoặc đề xuất cho chủ dự án.
-- Dữ liệu demo không nằm trong git. Lấy từ HF dataset public `paingoat/steam-rec-demo` (không cần token, verify SHA-256):
-  `uv run --with huggingface_hub python scripts/demo/fetch_bundle.py` (bundle v2 → `data/lake/`: catalog, CB tag,
-  popularity) và `scripts/demo/fetch_stream.py` (top-20 của 5 hệ v4.1 → `data/replay/`, hệ mặc định `h1` =
-  SASRec + 0.25·EASE). Sau đó luôn dùng `--env demo` / `load_config("demo")` (không cần MinIO hay Colab).
-  `Demo` tự đọc `data/replay/` nếu có; web chỉ hiện 5 hệ v4.1, model v2 (`als`/`cb`/`popularity`) chỉ còn ở CLI.
+- Thiết kế chính là pipeline batch trong `src/steam_rec/`. Phần web là lớp vỏ quanh `steam_rec.serving`
+  (`ServingDemo` / `open_demo`): code web đặt trong `web/`. Người làm web **không sửa `src/steam_rec/`** hay config
+  pipeline; loader `src/steam_rec/serving/` và stage export `v4-serving` do chủ dự án đổi cùng bundle. Cần API mới thì
+  viết adapter trong `web/`, hoặc đề xuất cho chủ dự án.
+- Dữ liệu không nằm trong git: **serving bundle v4.1** trên HF dataset public `paingoat/steam-rec-demo`
+  (`serving/v4.1/`, không cần token, verify SHA-256):
+  `uv run --with huggingface_hub python scripts/demo/fetch_serving.py` → `data/serving/v4.1/` (+ `data/replay/` cho Kafka).
+  Bundle có 15 hệ (manifest: nhãn, nhóm, ndcg protocol B, hit-rate tham chiếu), mặc định `h1` = SASRec + 0.25·EASE;
+  top-K từng hệ nạp lười (LRU). Web lấy danh sách model từ `GET /api/models`: **thêm model = export bundle + manifest,
+  không sửa web**. Bundle v2 (`fetch_bundle.py`) và `fetch_stream.py` đã deprecated.
+- Re-ranking theo rule (không phải inference): event "I just played this" → topic Kafka `steam.web.events` →
+  `web/backend/rerank.py` (bật bằng `STEAM_REC_KAFKA`; không có Kafka thì giữ event trong bộ nhớ).
 - Người làm web không cần Colab: các quy tắc Colab bên dưới chỉ áp dụng cho pipeline.
 
 ## Streaming (Kafka) — đọc `docs/streaming-kafka.md` trước khi làm
@@ -58,13 +62,16 @@ dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute t
   cổng cố định). Chỉ sửa `infra/stream/`; compose của phần chính là `infra/compose.yaml`, không đụng tới.
 - **Không sửa `src/steam_rec/`, `configs/`, `scripts/colab/`, `scripts/demo/`**; thư viện mới vào dependency group
   `stream` của `pyproject.toml`.
-- Dữ liệu: `uv run --with huggingface_hub python scripts/demo/fetch_stream.py` → `data/replay/` (replay, top-20 của
-  5 hệ v4.1, catalog, manifest). Không cần Colab/MinIO/Drive/token.
-- **Không** dùng `topk/` của bundle demo cho hit-rate (che cả review giai đoạn test nên luôn bằng 0).
+- Dữ liệu: `uv run --with huggingface_hub python scripts/demo/fetch_serving.py` → `data/serving/v4.1/` (top-20 của 15
+  hệ, mỗi hệ một file trong `topk/`, catalog, manifest có `reference_hit_rate`) và `data/replay/replay_test.parquet`.
+  Không cần Colab/MinIO/Drive/token. `stream_job` đọc thư mục `topk/` (`--models` để chọn hệ).
+- **Không** dùng top-K của bundle v2 cũ (`data/lake/artifacts/<run>/topk`) cho hit-rate (che cả review giai đoạn test
+  nên luôn bằng 0). `data/serving/v4.1/topk/` thì đúng (chỉ mask lịch sử trước 01/11/2022).
 - Tiêu chí đúng: phát lại hết replay thì hit-rate mỗi hệ khớp `stream_manifest.json["reference_hit_rate"]`
   (v4.1, từ 11/12: SASRec 0.1638, EASE 0.1269, H1 0.1692, pop_recent_ext 0.1165, H1_new_hot 0.1974).
-- Top-K streaming do stage `v4-stream` xuất (`VER=v4 PHASES=v4.stream COLAB_GPU=cpu scripts/colab/overnight.sh`),
-  rồi `scripts/demo/verify_stream.py` → `publish_stream.py`.
+- Top-K do stage `v4-serving` xuất (`VER=v4 PHASES=v4.serving COLAB_GPU=cpu COLAB_HIGHMEM=1 scripts/colab/overnight.sh`),
+  rồi `scripts/demo/verify_serving.py` → `publish_serving.py`. Topic `steam.web.events` chỉ dành cho web (re-rank),
+  không đưa vào hit-rate.
 
 ## Google Colab CLI
 

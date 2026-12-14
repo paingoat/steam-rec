@@ -3,123 +3,104 @@
 > Đọc file này trước khi làm phần web. Phần web là **tạm thời**: nó chỉ là một lớp vỏ quanh demo offline.
 > Thiết kế chính là pipeline batch trong `src/steam_rec/` (Bronze → Silver/Gold → model → top-K) và sẽ còn được scale tiếp.
 
-## Tình hình hiện tại (2026-12-12, v4.1)
+## Tình hình hiện tại (2026-12-14, serving bundle v4.1)
 
-- Hệ mặc định là **H1 = SASRec + 0.25·EASE** (weighted RRF), chọn trên val ở v4.1 (`reports/v4-tom-tat.md`). Web và
-  CLI phục vụ top-20 tính sẵn của **5 hệ v4.1**: `h1` (mặc định), `h1_new_hot` (H1 + 1 slot game mới đang hot, phương
-  án C), `sasrec`, `ease`, `pop_recent_ext` (popularity 30 ngày, có game mới). Top-20 là ảnh chụp ngày 01/11/2022
-  (protocol B) của 100k user, run `20261207T160150Z-1aed5df-v3full`; **không có score**.
-- Demo cần 2 nguồn dữ liệu, đều trên HF dataset **public** `paingoat/steam-rec-demo`, không nằm trong git (`data/` đã
-  gitignore):
+- Web, CLI (`steam-rec demo`) và Kafka đọc **một** bundle: `serving/v4.1/` trên HF dataset **public**
+  `paingoat/steam-rec-demo`, tải về `data/serving/v4.1/` bằng `scripts/demo/fetch_serving.py` (không cần token, kiểm
+  SHA-256). Bundle thay cho hai nguồn cũ (bundle v2 ở `data/lake/` và top-20 v4.1 ở `data/replay/`).
+- Một snapshot, một quy chuẩn: protocol B (fit train+val, ảnh chụp ngày 01/11/2022), cùng 100k user (view full của v4),
+  catalog mở rộng 46.418 game (cột `indexed`; game lạnh = ngoài index CF), mask = mọi review trước 01/11/2022.
+  Mọi list là top-20, **không có score**.
+- **15 hệ** trong `manifest.json["models"]` (nhãn, nhóm, mô tả, ndcg@20 warm/full/cold protocol B khớp
+  `reports/benchmark_v4.md`, hit-rate Kafka tham chiếu): hybrid `h1` (mặc định), `h1_new_hot`; CF `sasrec`, `ease`,
+  `ials`, `two_tower`; content (gợi ý được game mới) `cb_ext`, `cb_emb_ext`, `two_tower_cold_fx`, `two_tower_cold`;
+  popularity `pop_recent_ext`, `pop_recent`; legacy Spark `als_spark`, `cb_tfidf`, `popularity_all`.
+  **Thêm model = export lại bundle + manifest**, web không cần sửa (dropdown đọc `GET /api/models`).
 
-  | Thư mục local | Script | Nội dung | Dùng cho |
-  |---|---|---|---|
-  | `data/replay/` (~28 MB) | `fetch_stream.py` | `topk_stream.parquet` (top-20 v4.1), `catalog.parquet` (46.418 game, có game lạnh, cột `indexed`), `stream_manifest.json` | list cá nhân, catalog, trang game |
-  | `data/lake/` (~113 MB) | `fetch_bundle.py` | bundle v2 `20261125T045027Z-dbf308a-v2full`: catalog 30.715 game được index, ma trận CB tag, popularity, top-K v2 (`als`, `cb`, `popularity`) | cold-start theo tag, game tương tự, fallback popularity |
+  | File trong `data/serving/v4.1/` | Nội dung |
+  |---|---|
+  | `manifest.json` | version, run_id, protocol, registry model, SHA-256, `reference_hit_rate` |
+  | `users.parquet` | 100k `user_id` có top-K (thứ tự chung) |
+  | `topk/<model>.parquet` | `user_id, app_id, rank, model`, mỗi hệ một file (nạp lười) |
+  | `catalog.parquet` | 46.418 game: `app_id, item_idx, title, rating, positive_ratio, price_final, tags, genres, indexed, avail` |
+  | `cb_x_tag.npz`, `cb_tag_idf.npy`, `cb_tag_vocab.json` | TF-IDF tag (+ `g_*` genre, `c_*` category) trên catalog mở rộng |
+  | `popularity.parquet` | `pop_all` (trước 01/11/2022), `pop_30d` (30 ngày trước đó) |
 
-  30.715 game có `indexed=True` trong catalog v4.1 trùng đúng với catalog v2, nên ma trận CB tag v2 vẫn dùng được.
 - Silver/Gold full và checkpoint nằm trên Google Drive của chủ dự án. Web **không cần** phần này.
-- Môi trường `demo` (`configs/demo.yaml`) dùng lake là thư mục `data/lake/` nên **không cần MinIO/SILO, Spark, Colab
-  hay `.env`**. `Demo` tự đọc `data/replay/` nếu có (`steam_rec.serving.demo.STREAM_DIR`).
 
 ## Setup (một lần)
 
 ```bash
-uv sync                                   # Python 3.13, giống pipeline
-uv run --with huggingface_hub python scripts/demo/fetch_bundle.py   # bundle v2 -> verify SHA-256 -> data/lake
-uv run --with huggingface_hub python scripts/demo/fetch_stream.py   # top-20 v4.1 -> verify SHA-256 -> data/replay
-uv run steam-rec demo --env demo --user-id 671                       # kiểm tra nhanh: H1 (mặc định)
-uv run steam-rec demo --env demo --user-id 671 --model h1_new_hot -k 20   # game lạnh có dấu [new]
-uv run steam-rec demo --env demo --tags "RPG,Open World" -k 5        # cold-start theo tag
+uv sync --group web                                                   # Python 3.13, giống pipeline
+uv run --with huggingface_hub python scripts/demo/fetch_serving.py    # bundle -> verify SHA-256 -> data/serving/v4.1
+uv run steam-rec demo --env demo --user-id 671                        # kiểm tra nhanh: H1 (mặc định)
+uv run steam-rec demo --env demo --user-id 671 --model als_spark -k 20   # bất kỳ hệ nào trong manifest
+uv run steam-rec demo --env demo --tags "RPG,Open World" -k 5         # cold-start theo tag (có game mới)
 ```
 
-Luôn truyền `--env demo`. Nếu thiếu, env mặc định là `local`, sẽ cố kết nối S3/MinIO ở `127.0.0.1:9000` và báo lỗi.
-Khi có dữ liệu mới trên HF, chạy lại hai script fetch. `Demo` tự chọn run full mới nhất trong lake; muốn cố định run
-thì truyền `run_id`. Nếu chưa có `data/replay/`, `Demo` quay về hành vi v2 (`default_model = "als"`); web thì trả 503
-cho `/api/recommend/{user_id}` cho tới khi chạy `fetch_stream.py`.
-
-> **Windows:** 2 lỗi cũ (đọc yaml sai encoding, `LocalStore.list` trả `\\` nên không tìm thấy run) đã sửa trong core v2,
-> không còn cần `PYTHONUTF8=1` hay `--run-id` (chưa xác nhận lại trên máy Windows). Xem "Known issues on Windows" trong `web/README.md`.
-
-Web demo (Next.js + FastAPI) nằm ở `web/`; cách chạy xem `web/README.md`.
+Web demo (Next.js + FastAPI) nằm ở `web/`; cách chạy xem `web/README.md`. Thiếu `data/serving/v4.1/` thì `open_demo`
+quay về đường cũ (deprecated: `fetch_bundle.py` + `fetch_stream.py`).
 
 ## Dùng demo trong web
 
-Gọi `Demo` như một thư viện. Không gọi CLI qua subprocess, và **khởi tạo một lần khi app start** (khoảng 1.5 s: đọc và
-sắp top-20 v4.1; lần đầu còn copy parquet v2 sang `data/cache/<run_id>/`). RAM khoảng 0.9 GB:
+Gọi như một thư viện, **khởi tạo một lần khi app start** (khoảng 1 s: manifest, user, catalog, CB tag; top-K của từng hệ
+chỉ đọc khi được hỏi lần đầu, khoảng 8 MB/hệ, giữ tối đa `STEAM_REC_TOPK_CACHE` hệ, mặc định 6):
 
 ```python
-from steam_rec.common.config import load_config
-from steam_rec.serving.demo import Demo
-from steam_rec.storage.store import get_store
+from steam_rec.serving.bundle import ServingDemo
 
-cfg = load_config("demo")
-demo = Demo(cfg, get_store(cfg), run_id=None, k=20)   # k cố định theo instance; top-20 v4.1 nên k ≤ 20
-
-demo.for_user(671)                         # model mặc định = demo.default_model ("h1"); mỗi lần gọi ~2 ms
-demo.for_user(671, model="h1_new_hot")     # demo.models = ["h1", "sasrec", "ease", "pop_recent_ext", "h1_new_hot"]
-demo.for_user(671, model="als")            # model v2 (demo.legacy_models), top-K v2 chỉ nạp ở lần gọi đầu
-demo.for_user(123, exclude_app_ids=[730, 570])  # user lạ: fallback popularity bỏ các game user đã review
-demo.for_new_user(["RPG", "Open World"])   # cold-start theo tag (CB tag v2)
+demo = ServingDemo(k=20)                    # data/serving/v4.1; k ≤ 20
+demo.models, demo.default_model             # thứ tự của manifest, "h1" đứng đầu
+demo.for_user(671)                          # hệ mặc định; ~1 ms sau lần nạp đầu của hệ đó
+demo.for_user(671, model="als_spark")       # bất kỳ hệ nào trong demo.models
+demo.for_user(123, exclude_app_ids=[730])   # user lạ: fallback popularity 30 ngày (có game mới), bỏ game đã review
+demo.for_new_user(["RPG", "g_action"])      # cold-start theo tag/genre trên catalog mở rộng
+demo.bundle.info("h1")                      # mục registry: label, group, description, offline_test_B, hit_rate
 ```
 
-Output là `dict`:
+Output là `dict` như trước: `mode` (`precomputed:<model>`, `fallback:popularity (history-masked|no history)`,
+`cold-start:tags`, `fallback:popularity (no known tags)`), `items` (`rank, app_id, title, score, rating, tags (≤5),
+source, indexed`), `user_id`, `run_id`, `unknown_tags`. `source` là tên hệ, hoặc `pop_recent_ext-backfill` khi list
+ngắn hơn `k` (exclude, hoặc hệ content có ít ứng viên). `indexed=False`: game mới ngoài index CF (badge "New release").
 
-| key | có khi | ý nghĩa |
-|---|---|---|
-| `mode` | luôn có | `precomputed:<model>`, `fallback:popularity (history-masked)` (user không có top-K, đã loại `exclude_app_ids`), `fallback:popularity (no history)` (user hoàn toàn mới), `cold-start:tags`, `fallback:popularity (no known tags)` |
-| `items` | luôn có | list gồm `rank, app_id, title, score, rating, tags (≤5), source, indexed` |
-| `user_id` | `for_user` | |
-| `run_id` | `for_user` có top-K | run của list: v4.1 (`demo.stream_run_id`) hoặc bundle v2 (`demo.run_id`) với model v2 |
-| `unknown_tags` | `cold-start:tags` | những tag không có trong vocab |
+API của backend (`web/backend/main.py`): `GET /api/models` (registry), `GET /api/recommend/{user_id}?model=&exclude=
+&rerank=`, `POST /api/events` + `GET/DELETE /api/users/{id}/events` (re-ranking theo rule, xem
+`web/backend/rerank.py`), `GET /api/games`, `/api/games/{id}`, `/api/games/{id}/similar`, `/api/tags`, `/api/genres`,
+`/api/health`.
 
-Trong `items`:
-- `score` là `None` với top-20 v4.1, vì file nguồn không có score. Với popularity và cold-start theo tag thì có số.
-- `indexed=False` nghĩa là game nằm ngoài index CF (game mới ra, do `h1_new_hot` hoặc `pop_recent_ext` gợi ý). Web
-  hiện badge "New release" cho các game này.
-- `source` thường là tên model. Nó là `pop_recent_ext-backfill` khi `exclude_app_ids` làm list ngắn hơn `k` (v4.1), và
-  `popularity-backfill` khi CB v2 thiếu item.
+### Re-ranking theo event mới (không phải model inference)
 
-`exclude_app_ids` (tùy chọn): danh sách `app_id` user đã review/sở hữu mà web biết (ví dụ lịch sử tương tác trên web).
-Top-K precomputed đã tự mask toàn bộ lịch sử của user trong dataset (trước 01/11/2022 với v4.1). Với user **không** có
-top-K, demo không có lịch sử của họ, nên web cần truyền `exclude_app_ids` để fallback không gợi ý lại game đã review.
-CLI: `--exclude 730,570`. Fallback dùng popularity trên train của bundle v2.
-
-Dữ liệu tham chiếu có sẵn trên object (chỉ đọc):
-- `demo.known`: tập `user_id` có top-20 v4.1 (100.000 user), dùng để gợi ý user mẫu hoặc autocomplete. Ví dụ: `625`,
-  `671`, `1004`, `1125`. `demo.known_v2`: 180.362 user của bundle v2.
-- `demo.games`: DataFrame 46.418 game (catalog mở rộng), index `app_id`, các cột
-  `title, rating, positive_ratio, price_final, tags, indexed, pop` (`pop` = popularity v2, 0 với game lạnh). Dùng cho
-  tìm kiếm và trang game.
-- `demo.catalog`: DataFrame 30.715 game được index (bundle v2), index `item_idx`, dùng nội bộ cho CB và popularity.
-- `demo.tag_vocab`: 546 token đã chuẩn hóa (lowercase, `_` thay cho space/`-`): 460 tag thường + 86 token genre `g_*` và
-  category `c_*` (CB v2 gộp genres/categories của Steam). `for_new_user` nhận cả `g_rpg`. Backend web trả tag thường ở
-  `/api/tags` và genre game ở `/api/genres` (bỏ `c_*` và genre phần mềm/nhãn nội dung).
-- Ảnh game: dùng URL công khai của Steam theo `app_id`, ví dụ
-  `https://cdn.cloudflare.steamstatic.com/steam/apps/<app_id>/header.jpg` (không có trong bundle).
+Nút "I just played this" (👍/👎) trên trang game → `POST /api/events` → topic Kafka **`steam.web.events`** (tách khỏi
+`steam.reviews` của replay) → consumer nhẹ trong backend giữ 10 event gần nhất mỗi user → `/api/recommend` bỏ game vừa
+chơi và sắp lại top-20 tính sẵn: điểm = 1/(60 + hạng) ± λ·cos_tag(game, game vừa chơi), λ = 0.004
+(`STEAM_REC_RERANK_LAMBDA`). Bật Kafka bằng `STEAM_REC_KAFKA=127.0.0.1:9094` (host) hoặc `kafka:9092` (container);
+không có Kafka thì event giữ trong bộ nhớ và tính năng vẫn chạy. `STEAM_REC_RERANK_REVIEWS=1`: đọc thêm `steam.reviews`.
 
 ## Quy tắc cho phần web (bắt buộc)
 
 1. **Code web nằm riêng** trong thư mục `web/` ở gốc repo (backend, frontend, Dockerfile nếu có). Không đặt vào
    `src/steam_rec/`.
 2. **Không sửa code gốc** (`src/steam_rec/`, `configs/` ngoài `demo.yaml`, `scripts/colab/`, `tests/`). Chỉ import
-   `steam_rec.serving.demo.Demo` và các helper config/store như ví dụ ở trên. Nếu thực sự cần API mới (ví dụ
+   `steam_rec.serving` (`ServingDemo`, `ServingBundle`, `open_demo`) và các helper config/store như ví dụ ở trên.
+   Ngoại lệ do chủ dự án làm: loader `src/steam_rec/serving/` và stage export `v4-serving` thay đổi cùng bundle. Nếu thực sự cần API mới (ví dụ
    tìm game theo tên, phân trang), viết adapter trong `web/`. Nếu adapter không đủ thì mở issue/PR riêng để chủ dự án
    quyết định, không vá thẳng vào core.
 3. **Dependency của web không đưa vào `[project].dependencies`.** Dùng dependency group riêng
    (`uv add --group web fastapi uvicorn ...`, chạy bằng `uv run --group web ...`) hoặc `package.json` riêng cho frontend.
 4. **Không commit dữ liệu hay token**: không commit `data/`, bundle, `.env`, HF token. Dữ liệu chỉ lấy qua
-   `fetch_bundle.py` và `fetch_stream.py`.
+   `fetch_serving.py`.
 5. Phần web không được làm hỏng `uv run pytest` và `uv run ruff check src tests`.
 
 ## Dành cho chủ dự án: phát hành dữ liệu mới
 
-Sau khi import một run mới (`uv run steam-rec import --bundle-dir data/inbox/<run_id>`):
+Bundle được dựng trên Colab từ candidate protocol B đã lưu (không fit lại GPU), có gate ndcg khớp benchmark:
 
 ```bash
-conda run -n research python scripts/demo/publish_bundle.py <run_id>   # cần HF token có quyền ghi (env research đã có)
+VER=v4 COLAB_GPU=cpu COLAB_HIGHMEM=1 PHASES="v4.serving" scripts/colab/overnight.sh   # -> data/inbox/serving/<run>-v41
+scripts/local/guard.sh test -- uv run python scripts/demo/verify_serving.py data/inbox/serving/<run>-v41 \
+    --expect data/replay/stream_manifest.json            # SHA, schema, hit-rate tham chiếu (hồi quy với bản cũ)
+conda run -n research python scripts/demo/publish_serving.py data/inbox/serving/<run>-v41   # HF token có quyền ghi
 ```
 
-Lệnh này chỉ upload các tar part và manifest lên `bundles/<run_id>/`. Top-20 v4.1 phát hành qua
-`scripts/demo/verify_stream.py` → `publish_stream.py` (xem `docs/streaming-kafka.md`), vào thư mục `replay/` của HF. Repo HF ở chế độ **public**: ai cũng tải được mà
-không cần token. Vì vậy chỉ đưa lên artifacts phục vụ demo, không đưa silver/gold hay dữ liệu thô.
+Thêm một hệ: thêm mục vào `SERVING_V41` (`src/steam_rec/pipelines/serving_v41.py`) và candidate của nó, chạy lại
+`v4.serving`, verify, publish. Repo HF ở chế độ **public**: chỉ đưa artifacts phục vụ demo, không đưa silver/gold.

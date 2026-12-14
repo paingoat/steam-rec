@@ -1,18 +1,21 @@
 # steam-rec web demo
 
-Next.js frontend (`web/frontend`) + FastAPI backend (`web/backend`) around `steam_rec.serving.demo.Demo`.
-Personal lists are the precomputed top-20 of the 5 v4.1 systems (default **H1 = SASRec + 0.25·EASE**); similar games
-and browse-by-tags use the content-based tag model of the v2 bundle. Read `docs/web-demo.md` first. Details: `web/frontend/README.md`, `web/backend/README.md`.
+Next.js frontend (`web/frontend`) + FastAPI backend (`web/backend`) around `steam_rec.serving` (serving bundle v4.1).
+Personal lists are the precomputed top-20 of every system in the bundle manifest (15 today, default
+**H1 = SASRec + 0.25·EASE**), picked from a dropdown fed by `GET /api/models`; a system's lists are loaded on first
+use. Similar games and browse-by-tags use the CB tag matrix of the extended catalog (new releases included).
+"I just played this" on a game page sends an event through Kafka (`steam.web.events`) and the feed is re-ranked by
+rule (`web/backend/rerank.py`). Read `docs/web-demo.md` first. Details: `web/frontend/README.md`, `web/backend/README.md`.
 
 ## Run
 
 ```bash
-# once, from the repo root: download the demo data (not in git)
-uv run --with huggingface_hub python scripts/demo/fetch_bundle.py   # v2 bundle -> data/lake (catalog, CB tags, popularity)
-uv run --with huggingface_hub python scripts/demo/fetch_stream.py   # v4.1 top-20 -> data/replay (personal lists)
+# once, from the repo root: download the serving bundle (not in git, ~45 MB, SHA-256 checked)
+uv run --with huggingface_hub python scripts/demo/fetch_serving.py   # -> data/serving/v4.1 (+ data/replay for Kafka)
 
 # terminal 1: backend  -> http://localhost:8000/docs
 uv run --group web uvicorn main:app --app-dir web/backend --port 8000  # Windows: .\web\backend\run.ps1
+# optional, real-time re-ranking through Kafka (stack of infra/stream up): STEAM_REC_KAFKA=127.0.0.1:9094 before uvicorn
 
 # terminal 2: frontend -> http://localhost:3000
 cd web/frontend && npm install && npm run dev

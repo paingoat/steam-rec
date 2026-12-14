@@ -127,3 +127,24 @@ ndcg@20 khớp report trước khi ghi. Sau đó `scripts/demo/verify_stream.py`
 | `stream_manifest.json` | run_id, protocol, metric offline từng hệ, SHA-256, `reference_hit_rate` (đáp án streaming) |
 
 Schema chi tiết và đáp án: `docs/streaming-kafka.md` (mục 3, 4).
+
+## Serving bundle v4.1 (`artifacts/<run_id>/serving_v41/`), thay cho `stream_v4` và bundle v2 khi phục vụ
+
+Stage `v4-serving` (`src/steam_rec/pipelines/serving_v41.py`) dựng top-20 của mọi hệ trong registry `SERVING_V41` từ
+candidate protocol B test (`v4/cand/<model>_B_test.npz`, gồm cả 3 model legacy của stage `v4-legacy`), không fit lại.
+Gate: ndcg@20 warm/full/cold của từng hệ khớp `v4/report/metrics.json["B"]` (≤ 1e-5), thiếu hệ nào thì dừng.
+Sau đó `verify_serving.py` (SHA, schema, user, hit-rate tham chiếu) → `publish_serving.py` (HF `serving/v4.1/`) →
+`fetch_serving.py` (`data/serving/v4.1/`). Web, CLI demo và Kafka cùng đọc bundle này.
+
+| File | Cột / nội dung |
+|---|---|
+| `manifest.json` | `version, run_id, git_commit, k, cutoff, protocol, n_users, default_model, groups`; `models[m]`: `label, group, default, order, description, file, kafka, rows, users, cold_share, offline_test_B {warm, full, cold, recall@20_full}, gate_ok, source, hit_rate`; `files[path] {sha256, bytes}`; `reference_hit_rate` (giống `stream_manifest.json`) |
+| `users.parquet` | `user_id int64`, 100k user của view full (test), đã sắp: thứ tự hàng chung khi nạp |
+| `topk/<model>.parquet` | `user_id int64, app_id int32, rank int16 (1..20), model string`; một file mỗi hệ, **không có score**; list ngắn hơn 20 khi model có ít ứng viên (CB) |
+| `catalog.parquet` | `app_id, item_idx (0..46.417, không gian mở rộng), title, rating, positive_ratio, price_final, tags, genres, categories, indexed, avail` |
+| `cb_x_tag.npz`, `cb_tag_idf.npy`, `cb_tag_vocab.json` | TF-IDF nhị phân của token tag (+ `g_<genre>`, `c_<category>`, chuẩn hoá như CB v2), IDF kiểu Spark, hàng L2; hàng = `item_idx` |
+| `popularity.parquet` | `app_id, pop_all` (review tích cực trước t_test), `pop_30d` (30 ngày trước t_test, cùng luật `pop_recent_ext`) |
+
+Model legacy (`v4-legacy`, `src/steam_rec/pipelines/eval_v4_legacy.py`): `popularity_all` (đếm train+val), `cb_tfidf`
+(kNN TF-IDF v2 × lịch sử train+val), `als_spark` (Spark ALS refit train+val, cấu hình chọn ở v2). Cùng user, mask,
+catalog index, K với v4. Gate: view warm khớp `metrics/test_refit.json` của v3 (popularity, CB ≤ 1e-5; ALS ≤ 0,002).
