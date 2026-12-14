@@ -27,18 +27,13 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
 
   return (
     <div className="w-full px-6 py-10 lg:px-10">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold">
-            <span className="font-mono">{userId}</span>&apos;s Discovery Feed
-          </h1>
-          <p className="mt-1 text-[13px] text-muted">
-            Recommendations just for you, based on the games you have reviewed (top-20 precomputed on 2022-11-01).
-          </p>
-        </div>
-
-        {/* Chọn model (danh sách từ manifest); user fallback chỉ có popularity nên ẩn */}
-        {!fallback && <ModelPicker models={models} current={model} />}
+      <div>
+        <h1 className="text-2xl font-semibold">
+          <span className="font-mono">{userId}</span>&apos;s Discovery Feed
+        </h1>
+        <p className="mt-1 text-[13px] text-muted">
+          Recommendations just for you, based on the games you have reviewed (top-20 precomputed on 2022-11-01).
+        </p>
       </div>
 
       {/* Thông tin kỹ thuật (mode, run) gập lại để giao diện chính gọn khi demo */}
@@ -56,6 +51,13 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
       )}
 
       <RecentActivity items={history.items} total={history.stats?.games ?? history.items.length} />
+
+      {/* Chọn model ngay dưới đầu vào (Recent Activity), trên danh sách gợi ý; user fallback chỉ có popularity nên ẩn */}
+      {!fallback && (
+        <div className="mt-6">
+          <ModelPicker models={models} current={model} />
+        </div>
+      )}
 
       {res.rerank?.applied && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[3px] border border-[#1a3a5c] bg-[#10273d] px-4 py-3 text-[13px]">
@@ -101,7 +103,7 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
         ))}
       </div>
 
-      {/* "Because You Played X": hàng xóm EASE của game chơi nhiều nhất / review tích cực gần nhất */}
+      {/* "More Like X": hàng xóm EASE của game chơi nhiều nhất / review tích cực gần nhất */}
       {because.rows.length > 0 && (
         <div className="mt-12 flex flex-col gap-8">
           {because.rows.map((row) => (

@@ -3,7 +3,7 @@
 > Đọc file này trước khi làm phần web. Phần web là **tạm thời**: nó chỉ là một lớp vỏ quanh demo offline.
 > Thiết kế chính là pipeline batch trong `src/steam_rec/` (Bronze → Silver/Gold → model → top-K) và sẽ còn được scale tiếp.
 
-## Tình hình hiện tại (2026-12-14, serving bundle v4.1)
+## Tình hình hiện tại (2026-12-15, serving bundle v4.1)
 
 - Web, CLI (`steam-rec demo`) và Kafka đọc **một** bundle: `serving/v4.1/` trên HF dataset **public**
   `paingoat/steam-rec-demo`, tải về `data/serving/v4.1/` bằng `scripts/demo/fetch_serving.py` (không cần token, kiểm
@@ -66,13 +66,14 @@ ngắn hơn `k` (exclude, hoặc hệ content có ít ứng viên). `indexed=Fal
 API của backend (`web/backend/main.py`): `GET /api/models` (registry), `GET /api/recommend/{user_id}?model=&exclude=
 &rerank=`, `POST /api/events` + `GET/DELETE /api/users/{id}/events` (re-ranking theo rule, xem
 `web/backend/rerank.py`), `GET /api/games`, `/api/games/{id}`, `/api/games/{id}/similar`, `/api/tags`, `/api/genres`,
-`/api/health`.
+`/api/health`. Mỗi game của `/api/recommend/{user_id}` có thêm `reason` và `hit` (xem mục "Lý do gợi ý và thẻ trúng").
 
-### "Because You Played X" và lịch sử chơi
+### "More Like X" và lịch sử chơi
 
 - `history.parquet` của bundle: review của user trước 01/11/2022 (có giờ chơi). Trang `/history` (menu tài khoản ở góc
   trên bên phải → "View play history" / "Most played games") liệt kê theo ngày hoặc theo giờ chơi.
-- Dưới top-20 của Discover có 2 hàng kiểu Steam: X = game chơi nhiều giờ nhất (ưu tiên review tích cực) và X = review
+- Dưới top-20 của Discover có 2 hàng kiểu Steam "More Like X" (trước là "Because You Played X"; đổi tên để khác dòng
+  lý do trên từng thẻ top-20): X = game chơi nhiều giờ nhất (ưu tiên review tích cực) và X = review
   tích cực gần nhất (khác game thứ nhất). Gợi ý = 12 hàng xóm EASE của X (`item_neighbors.parquet`), bỏ game user đã
   review; X là game lạnh hoặc thiếu hàng xóm thì bù bằng tag (`source = cb-tags`). API: `GET /api/because/{user_id}`,
   `GET /api/users/{user_id}/history?sort=recent|hours`; thư viện: `ServingDemo.because`, `ServingDemo.history`.
@@ -80,9 +81,34 @@ API của backend (`web/backend/main.py`): `GET /api/models` (registry), `GET /a
   hàng "chơi nhiều nhất" 0.0582, hàng "review tích cực gần nhất" 0.0572, gộp 2 hàng (≤ 24 game) 0.1044, so với top-20
   H1 0.1692; 5.531 hit của 2 hàng không có trong top-20 H1.
 
+### Lý do gợi ý, Recent Activity và thẻ trúng (chỉ ở `web/`)
+
+Phần này nằm hoàn toàn trong `web/backend/main.py` và frontend, không cần export lại bundle.
+
+- **Recent Activity**: đầu trang Discover hiện 8 game user review gần nhất (giờ chơi, thích/không thích), lấy từ
+  `GET /api/users/{id}/history`, rồi tới thanh chọn model (dropdown + mô tả + chỉ số), rồi top-20.
+- **`reason`** (hàm `explain`): lý do kiểu Steam cho từng game, suy ra **sau khi** đã có list, dựa trên độ tương đồng;
+  không phải lý do bên trong model (SASRec/H1 không tự giải thích). Thứ tự ưu tiên:
+  1. `popular`: `source` bắt đầu bằng `pop` (hệ popularity, backfill).
+  2. `played`: game nằm trong top-50 hàng xóm EASE (`item_neighbors.parquet`) của game user review **tích cực**;
+     `games` = tối đa 3 game đó, chơi nhiều giờ nhất trước.
+  3. `tags`: không có hàng xóm thì chọn game đã thích chung nhiều tag nhất, cần ≥ 2 tag; `tags` = tối đa 3 tag chung.
+  4. Không khớp thì không có `reason` (thẻ không hiện khung lý do). User không có lịch sử thì bỏ qua.
+
+  `{"kind": "played"|"tags"|"popular", "games": [{"app_id", "title", "hours"}], "tags": [...]}`. Đo trên 100k user:
+  `played` phủ 90,0% top-20 của H1 (SASRec 82,2%, EASE 100%), `played` hoặc chung ≥ 3 tag phủ ~99,9%.
+- **`hit`** (hàm `mark_hits`, "thẻ trúng"): game trong list mà user thật sự review **tích cực** sau ảnh chụp 01/11/2022
+  (giai đoạn test, tới 31/12/2022), model không biết trước. Cùng định nghĩa "hit" với hit-rate tham chiếu
+  (`docs/streaming-kafka.md` mục 4). `{"date": "YYYY-MM-DD", "hours": float}`. Nguồn: **`data/replay/replay_test.parquet`**
+  (`fetch_serving.py` tải cùng bundle; đổi đường dẫn bằng `STEAM_REC_REPLAY`), nạp lười một lần, chỉ giữ 100k user demo.
+  Thiếu file thì không có thẻ trúng (log cảnh báo), mọi thứ khác vẫn chạy. Trên giao diện: ruy băng vàng có ngôi sao
+  vắt chéo góc thẻ, ánh vàng loang từ góc và mép vỡ thành ô vuông lấp lánh (`HitPixels`).
+- Với H1, 23.567 / 100k user có ≥ 1 thẻ trúng (26.001 hit). User `625` (mẫu ở login) có 0 hit; `802717`, `7498875` có
+  8/20 (nhưng `802717` trúng chủ yếu dòng "100 hidden …"), nên chọn user demo có hit trước khi trình bày.
+
 ### Re-ranking theo event mới (không phải model inference)
 
-Nút "I just played this" (👍/👎) trên trang game → `POST /api/events` → topic Kafka **`steam.web.events`** (tách khỏi
+Nút "I just played this" / "Played, didn't like it" trên trang game → `POST /api/events` → topic Kafka **`steam.web.events`** (tách khỏi
 `steam.reviews` của replay) → consumer nhẹ trong backend giữ 10 event gần nhất mỗi user → `/api/recommend` bỏ game vừa
 chơi và sắp lại top-20 tính sẵn: điểm = 1/(60 + hạng) ± λ·(cos_tag(game, game vừa chơi) − trung bình của list), λ = 0.01
 (`STEAM_REC_RERANK_LAMBDA`). Bật Kafka bằng `STEAM_REC_KAFKA=127.0.0.1:9094` (host) hoặc `kafka:9092` (container);

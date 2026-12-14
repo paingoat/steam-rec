@@ -41,6 +41,8 @@ export interface RecItem {
   boost?: number;
   // lý do kiểu Steam, backend suy ra sau khi có list (web/backend/main.py: explain); không có = không giải thích được
   reason?: RecReason;
+  // "trúng": user thật sự review tích cực game này sau ảnh chụp 01/11/2022 (replay giai đoạn test)
+  hit?: { date: string; hours: number };
 }
 
 export interface RecReason {

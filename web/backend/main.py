@@ -176,7 +176,8 @@ def recommend_user(user_id: int, model: str | None = None,
         raise HTTPException(404, {"error": f"unknown model {model!r}", "models": d.models})
     events = state["events"].get(user_id) if rerank_events else []
     if not events:
-        return explain(user_id, finish(d.for_user(user_id, model=model, exclude_app_ids=exclude), k=K_USER))
+        return mark_hits(user_id, explain(user_id, finish(d.for_user(user_id, model=model, exclude_app_ids=exclude),
+                                                              k=K_USER)))
     played = list(dict.fromkeys(int(e["app_id"]) for e in events))
     frozen = finish(d.for_user(user_id, model=model, exclude_app_ids=exclude), k=K_USER)
     res = finish(d.for_user(user_id, model=model, exclude_app_ids=[*(exclude or []), *played]), k=K_USER)
@@ -184,7 +185,38 @@ def recommend_user(user_id: int, model: str | None = None,
     in_list = {it["app_id"] for it in frozen["items"]}
     res["rerank"] |= {"removed": [a for a in played if a in in_list],
                       "events": [event_row(e) for e in reversed(events)]}
-    return explain(user_id, res)
+    return mark_hits(user_id, explain(user_id, res))
+
+
+REPLAY = Path(os.environ.get("STEAM_REC_REPLAY")
+              or Path(__file__).resolve().parents[2] / "data" / "replay" / "replay_test.parquet")
+
+
+def replay_hits() -> dict[int, dict[int, dict]]:
+    """Review tích cực của user demo trong giai đoạn test (01/11 → 31/12/2022, data/replay/replay_test.parquet):
+    user_id -> {app_id: {date, hours}}. Cùng định nghĩa "hit" với hit-rate tham chiếu (docs/streaming-kafka.md mục 4).
+    Nạp lười một lần; thiếu file thì rỗng (không đánh dấu)."""
+    if "hits" not in state:
+        hits: dict[int, dict[int, dict]] = {}
+        if REPLAY.exists():
+            import pandas as pd
+            t = pd.read_parquet(REPLAY, columns=["user_id", "app_id", "is_recommended", "hours", "date"])
+            t = t[t["is_recommended"] & t["user_id"].isin(state["demo"].known)].sort_values("date")
+            for u, a, h, dt in zip(t["user_id"], t["app_id"], t["hours"], t["date"], strict=True):
+                hits.setdefault(int(u), {}).setdefault(int(a), {"date": str(dt), "hours": round(float(h), 1)})
+        else:
+            LOG.warning("no replay at %s: recommendations are not marked as hits", REPLAY)
+        state["hits"] = hits
+    return state["hits"]
+
+
+def mark_hits(user_id: int, res: dict) -> dict:
+    """Gắn `hit` cho game trong list mà user thật sự review tích cực sau ảnh chụp 01/11/2022 (model không biết trước)."""
+    mine = replay_hits().get(user_id, {})
+    for it in res["items"]:
+        if it["app_id"] in mine:
+            it["hit"] = mine[it["app_id"]]
+    return res
 
 
 def explain(user_id: int, res: dict) -> dict:
