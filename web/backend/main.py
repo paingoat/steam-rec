@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
+import numpy as np
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -175,7 +176,7 @@ def recommend_user(user_id: int, model: str | None = None,
         raise HTTPException(404, {"error": f"unknown model {model!r}", "models": d.models})
     events = state["events"].get(user_id) if rerank_events else []
     if not events:
-        return finish(d.for_user(user_id, model=model, exclude_app_ids=exclude), k=K_USER)
+        return explain(user_id, finish(d.for_user(user_id, model=model, exclude_app_ids=exclude), k=K_USER))
     played = list(dict.fromkeys(int(e["app_id"]) for e in events))
     frozen = finish(d.for_user(user_id, model=model, exclude_app_ids=exclude), k=K_USER)
     res = finish(d.for_user(user_id, model=model, exclude_app_ids=[*(exclude or []), *played]), k=K_USER)
@@ -183,6 +184,41 @@ def recommend_user(user_id: int, model: str | None = None,
     in_list = {it["app_id"] for it in frozen["items"]}
     res["rerank"] |= {"removed": [a for a in played if a in in_list],
                       "events": [event_row(e) for e in reversed(events)]}
+    return explain(user_id, res)
+
+
+def explain(user_id: int, res: dict) -> dict:
+    """Dòng lý do kiểu Steam ("Recommended because you played ...") cho từng game, suy ra sau khi đã có list (không
+    phải lý do bên trong model): game user review tích cực có game này trong top-50 hàng xóm EASE, không có thì game
+    trong lịch sử chung nhiều tag nhất (>= 2 tag), game của hệ popularity thì "popular". Thiếu history thì bỏ qua."""
+    d = state["demo"]
+    b = getattr(d, "bundle", None)
+    h = b.user_history(user_id) if b is not None and hasattr(b, "user_history") else None
+    if h is None or not len(h["app"]):
+        return res
+    games = d.games
+    played = {}  # app_id -> {app_id, title, hours}, chơi nhiều giờ nhất trước
+    for i in np.argsort(-h["hours"], kind="stable"):
+        a = int(h["app"][i])
+        if h["pos"][i] and a in games.index and a not in played:
+            played[a] = {"app_id": a, "title": games.at[a, "title"], "hours": round(float(h["hours"][i]), 1)}
+    via_nb: dict[int, list[dict]] = {}
+    for a, g in played.items():
+        for n in b.neighbors(a):
+            via_nb.setdefault(n, []).append(g)
+    tags = {a: [str(t) for t in (games.at[a, "tags"] if games.at[a, "tags"] is not None else [])] for a in played}
+    for it in res["items"]:
+        if it["source"].startswith("pop"):
+            it["reason"] = {"kind": "popular", "games": [], "tags": []}
+        elif it["app_id"] in via_nb:
+            it["reason"] = {"kind": "played", "games": via_nb[it["app_id"]][:3], "tags": []}
+        else:
+            own = [str(t) for t in (games.at[it["app_id"], "tags"] if games.at[it["app_id"], "tags"] is not None
+                                    else [])]
+            best = max(played, key=lambda a: len(set(own) & set(tags[a])), default=None)
+            shared = [t for t in own if best is not None and t in tags[best]]
+            if len(shared) >= 2:
+                it["reason"] = {"kind": "tags", "games": [played[best]], "tags": shared[:3]}
     return res
 
 

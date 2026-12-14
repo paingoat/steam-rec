@@ -5,7 +5,8 @@ import { DiscoverCard } from "@/components/DiscoverCard";
 import { ModelPicker } from "@/components/ModelPicker";
 import { resetActivity } from "@/app/actions";
 import { BecauseCarousel } from "@/components/BecauseCarousel";
-import { getBecause, getModels, getRecommendations, parseModel, sourceLabel, USING_MOCK } from "@/lib/api";
+import { RecentActivity } from "@/components/RecentActivity";
+import { getBecause, getHistory, getModels, getRecommendations, parseModel, sourceLabel, USING_MOCK } from "@/lib/api";
 import { getUserId } from "@/lib/session";
 
 export const metadata: Metadata = { title: "Discovery Feed" };
@@ -17,7 +18,11 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
 
   const models = await getModels();
   const model = parseModel((await searchParams).model, models);
-  const [res, because] = await Promise.all([getRecommendations(userId, model), getBecause(userId)]);
+  const [res, because, history] = await Promise.all([
+    getRecommendations(userId, model),
+    getBecause(userId),
+    getHistory(userId, "recent"),
+  ]);
   const fallback = res.mode.startsWith("fallback");
 
   return (
@@ -36,13 +41,21 @@ export default async function DiscoverPage({ searchParams }: PageProps<"/discove
         {!fallback && <ModelPicker models={models} current={model} />}
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center gap-2 text-[12px]">
-        <span className="rounded-[2px] bg-surface px-2 py-1 font-mono text-muted">mode: {res.mode}</span>
-        {res.run_id && <span className="rounded-[2px] bg-surface px-2 py-1 font-mono text-muted">run: {res.run_id}</span>}
-        {USING_MOCK && (
-          <span className="rounded-[2px] bg-[#5c4a1a] px-2 py-1 text-[#f2c94c]">Mock data — backend not connected</span>
-        )}
-      </div>
+      {/* Thông tin kỹ thuật (mode, run) gập lại để giao diện chính gọn khi demo */}
+      <details className="mt-3 text-[12px]">
+        <summary className="cursor-pointer select-none text-muted hover:text-text">Technical details</summary>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="rounded-[2px] bg-surface px-2 py-1 font-mono text-muted">mode: {res.mode}</span>
+          {res.run_id && <span className="rounded-[2px] bg-surface px-2 py-1 font-mono text-muted">run: {res.run_id}</span>}
+        </div>
+      </details>
+      {USING_MOCK && (
+        <span className="mt-2 inline-block rounded-[2px] bg-[#5c4a1a] px-2 py-1 text-[12px] text-[#f2c94c]">
+          Mock data — backend not connected
+        </span>
+      )}
+
+      <RecentActivity items={history.items} total={history.stats?.games ?? history.items.length} />
 
       {res.rerank?.applied && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[3px] border border-[#1a3a5c] bg-[#10273d] px-4 py-3 text-[13px]">

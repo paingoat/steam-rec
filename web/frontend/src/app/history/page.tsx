@@ -1,3 +1,4 @@
+import { ThumbsDown, ThumbsUp } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -90,11 +91,12 @@ export default async function HistoryPage({ searchParams }: PageProps<"/history"
                   <div className="mt-0.5 text-[12px] text-muted">Reviewed {it.date}</div>
                 </div>
                 <div
-                  className={`w-[150px] shrink-0 rounded-[2px] px-3 py-2 text-center text-[12px] ${
+                  className={`flex w-[150px] shrink-0 items-center justify-center gap-1.5 rounded-[2px] px-3 py-2 text-[12px] ${
                     it.is_recommended ? "bg-[#1a3a5c] text-[#66c0f4]" : "bg-[#3a1f1f] text-[#d9534f]"
                   }`}
                 >
-                  {it.is_recommended ? "👍 Recommended" : "👎 Not Recommended"}
+                  {it.is_recommended ? <ThumbsUp size={14} aria-hidden /> : <ThumbsDown size={14} aria-hidden />}
+                  {it.is_recommended ? "Recommended" : "Not Recommended"}
                 </div>
               </li>
             ))}

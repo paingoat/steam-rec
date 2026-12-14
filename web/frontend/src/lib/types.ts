@@ -39,6 +39,14 @@ export interface RecItem {
   // re-ranking theo event mới (web/backend/rerank.py): hạng trong list đóng băng trước khi sắp lại
   prev_rank?: number;
   boost?: number;
+  // lý do kiểu Steam, backend suy ra sau khi có list (web/backend/main.py: explain); không có = không giải thích được
+  reason?: RecReason;
+}
+
+export interface RecReason {
+  kind: "played" | "tags" | "popular"; // hàng xóm EASE của game đã chơi | chung tag | hệ popularity
+  games: { app_id: number; title: string; hours: number }[];
+  tags: string[];
 }
 
 export interface RerankEvent {

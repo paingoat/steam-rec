@@ -1,3 +1,4 @@
+import { ThumbsDown, ThumbsUp } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -38,13 +39,18 @@ export default async function GamePage({ params }: PageProps<"/game/[app_id]">) 
         <div className="flex flex-wrap gap-2">
           {/* event mới -> Kafka -> Discovery Feed bỏ game này và ưu tiên game cùng tag (re-rank theo rule) */}
           <form action={playedGame.bind(null, game.app_id, true)}>
-            <button type="submit" className="rounded-[3px] bg-accent px-4 py-2 text-[13px] text-white hover:bg-accent-hover">
-              I just played this 👍
+            <button
+              type="submit"
+              className="flex items-center gap-2 rounded-[3px] bg-accent px-4 py-2 text-[13px] text-white hover:bg-accent-hover"
+            >
+              <ThumbsUp size={14} aria-hidden />
+              I just played this
             </button>
           </form>
           <form action={playedGame.bind(null, game.app_id, false)}>
-            <button type="submit" className={btn}>
-              Played, didn&apos;t like it 👎
+            <button type="submit" className={`flex items-center gap-2 ${btn}`}>
+              <ThumbsDown size={14} aria-hidden />
+              Played, didn&apos;t like it
             </button>
           </form>
           {topTags && (
