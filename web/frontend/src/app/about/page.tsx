@@ -120,10 +120,7 @@ export default async function AboutPage() {
           <tbody>
             {rows.map((m) => (
               <tr key={m.name} className="border-b border-border/50 last:border-0">
-                <td className="px-4 py-3 font-semibold">
-                  {m.label}
-                  {m.group === "legacy" && <span className="ml-2 text-[11px] font-normal text-muted">legacy</span>}
-                </td>
+                <td className="px-4 py-3 font-semibold">{m.label}</td>
                 {COLS.map((c) => {
                   const v = m[c.key];
                   const top = v !== null && v === best(c.key);
