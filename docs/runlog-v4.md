@@ -161,3 +161,17 @@ model Spark của v2 (ALS, CB TF-IDF, popularity toàn thời gian) theo protoco
 | 16:55 | v4.legacy | đang chạy | `popularity_all`: warm 0,023733 = v3 B 0,023733 (lệch 5e-7, gate qua); full 0,020173. |
 | 16:57 | v4.legacy | thiếu ALS | `cb_tfidf`: warm 0,020491 = v3 0,020491 (gate qua); full 0,017425. **ALS không chạy**: biến `MODELS` của dry3 còn trong kernel (kernel giữ `os.environ` giữa các exec) nên phase chỉ thấy 2 model. Sẽ chạy lại với `MODELS` ghi rõ. |
 | 17:09 | v4.report3, v4.serving | thiếu ALS | Report3 qua: mọi dòng cũ của metrics.json giữ nguyên, thêm `cb_tfidf`, `popularity_all`. Serving: 14 hệ qua gate, dừng vì thiếu `als_spark` (đúng thiết kế). Sửa phase, chạy lại legacy → report3 → serving. |
+| 17:10 | v4.legacy | đang chạy | Kernel khởi động lại (code mới), `popularity_all` và `cb_tfidf` bỏ qua (đã có), Spark ALS refit train+val bắt đầu. balance: 152.70 CU. |
+| 17:32 | v4.legacy | xong | `als_spark` refit 22 phút: warm 0,05827 (v3 B 0,0581, lệch 0,00017 ≤ 0,002, gate qua), full 0,0498, cold 0. |
+| 17:41 | v4.report3 | xong | `metrics.json`: 40 dòng A và 40 dòng B cũ **không đổi**, thêm 3 dòng B legacy. `benchmark_v4.md` tải về dạng notebook (Jupyter), chuyển lại bằng `scripts/colab/md_from_download.py`. |
+| 17:44 | v4.serving | xong | Gate ndcg@20 warm/full/cold khớp `metrics.json` B (≤ 1e-5) cho **cả 15 hệ**. Bundle 48,2 MB, 100k user. |
+| 17:45 | — | VM đã dừng | `sessions` trống. Tổng **0,3 CU** (152,86 → 152,57). Tải về `data/inbox/serving/<run>-v41` (47 MB). |
+| 17:50 | verify (local) | xong | `verify_serving.py`: SHA, schema, 15 × 100k × 20 dòng; hit-rate tham chiếu của 5 hệ cũ **trùng từng hit** với bản 11/12 (h1 26.001, sasrec 25.182, ...). Lần đầu bị guard kill (ghép 30 triệu dòng), sửa thành từng hệ một. |
+
+Model legacy, protocol B (test, 100k user mỗi view):
+
+| Hệ | warm ndcg@20 | full ndcg@20 | cold | hit-rate Kafka | v3 B warm (gate) |
+|---|---|---|---|---|---|
+| als_spark | 0.0583 | 0.0498 | 0 | 0.1040 | 0.0581 (lệch 0.00017) |
+| popularity_all | 0.0237 | 0.0202 | 0 | 0.0450 | 0.0237 (lệch 5e-7) |
+| cb_tfidf | 0.0205 | 0.0174 | 0 | 0.0365 | 0.0205 (lệch 2e-7) |
