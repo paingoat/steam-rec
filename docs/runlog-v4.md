@@ -175,3 +175,8 @@ Model legacy, protocol B (test, 100k user mỗi view):
 | als_spark | 0.0583 | 0.0498 | 0 | 0.1040 | 0.0581 (lệch 0.00017) |
 | popularity_all | 0.0237 | 0.0202 | 0 | 0.0450 | 0.0237 (lệch 5e-7) |
 | cb_tfidf | 0.0205 | 0.0174 | 0 | 0.0365 | 0.0205 (lệch 2e-7) |
+| 18:00 | HF | xong | `publish_serving.py` → `paingoat/steam-rec-demo/serving/v4.1/`; `fetch_serving.py` tải lại khớp SHA (47 MB). |
+| 18:10 | web | xong | Backend trên bundle thật: khởi động 0,83 s, RSS 331 MB lúc rảnh (trước: 874 MB với 5 hệ), khoảng 550 MB sau khi nạp mọi hệ; 4 vòng × 600 request song song không lỗi, RAM không tăng. Chrome: dropdown 15 hệ (5 nhóm), bảng About khớp benchmark, Similar Titles có game mới. |
+| 18:20 | Kafka E2E | xong | Producer 2.284.830 msg / 16,7 s; `stream_job --once` 46 batch (~45 s); `check_reference`: **exact match 15 hệ, mọi tuần**. |
+| 18:30 | re-rank | xong | "I just played this" → `steam.web.events` → consumer của backend: vòng đi-về 3,7 ms; backend khởi động lại vẫn khôi phục event từ topic; Reset gửi event `clear`. |
+| 18:40 | re-rank offline | xong | `streaming.rerank_eval` (H1): hit@20 đóng băng 0,1692 (= đáp án); hit@10 đóng băng 0,1082 → re-rank 0,1089 (λ 0,01), 0,1089 (λ 0,003), 0,1080 (λ 0,03). Tăng nhỏ, λ xem trên chính replay. |

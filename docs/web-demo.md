@@ -75,6 +75,13 @@ Nút "I just played this" (👍/👎) trên trang game → `POST /api/events` �
 chơi và sắp lại top-20 tính sẵn: điểm = 1/(60 + hạng) ± λ·(cos_tag(game, game vừa chơi) − trung bình của list), λ = 0.01
 (`STEAM_REC_RERANK_LAMBDA`). Bật Kafka bằng `STEAM_REC_KAFKA=127.0.0.1:9094` (host) hoặc `kafka:9092` (container);
 không có Kafka thì event giữ trong bộ nhớ và tính năng vẫn chạy. `STEAM_REC_RERANK_REVIEWS=1`: đọc thêm `steam.reviews`.
+Topic `steam.web.events` được đọc từ đầu (log bền: backend khởi động lại vẫn có event; "Reset activity" ghi event
+`clear`). Rule dùng chung ở `src/steam_rec/serving/rerank.py` (truy vấn TF-IDF 5 tag đầu của game vừa chơi).
+
+Đánh giá offline trên replay (`uv run python -m streaming.rerank_eval`, H1, 153.695 review tích cực, 50.381 có review
+trước đó của cùng user): hit@10 của list đóng băng 0.1082 → re-rank 0.1089 với λ = 0.01 (0.1089 với λ = 0.003,
+0.1080 với λ = 0.03). Tăng nhỏ (+0,7%), không có khoảng tin cậy, và λ được xem trên chính replay này: rule chủ yếu
+phục vụ trải nghiệm demo (bỏ game vừa chơi, đẩy game cùng thể loại lên), không thay cho retrain model.
 
 ## Quy tắc cho phần web (bắt buộc)
 

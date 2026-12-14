@@ -28,13 +28,17 @@ Tổng CU: v4.0 tốn 15,2, v4.1 tốn 4,6, tổng **19,8 CU**. Chi tiết: `rep
 | Popularity game mới (đơn lẻ) | 0,0331 | 0,0842 | **0,347** | +0,0009 (không ý nghĩa) |
 | Two-Tower (content cho game lạnh) | 0,0662 | 0,0574 | 0,006 | −0,026 |
 | CB MiniLM kNN (`cb_emb_ext`) | 0,0122 | 0,0123 | 0,011 | −0,071 |
+| Spark ALS (legacy v2, refit train+val) | 0,0583 | 0,0498 | 0 | −0,034 |
+| Popularity toàn thời gian (legacy v2) | 0,0237 | 0,0202 | 0 | −0,063 |
+| CB TF-IDF (legacy v2) | 0,0205 | 0,0174 | 0 | −0,066 |
 
 ## Quyết định (đã chốt 12/12/2026)
 
 - **Hệ mặc định là H1** (SASRec + 0,25·EASE, RRF), hệ được chọn đúng quy tắc đã chốt trước.
 - **Slot "game mới đang hot" theo phương án C:** 1 slot ở hạng 20 (game phát hành ≤ 30 ngày), để sau cờ bật/tắt và A/B
   test. Bật slot nếu chu kỳ retrain dài hơn khoảng 2 tuần; khi bật thì làm mới danh sách hằng ngày.
-- Web và `steam-rec demo` phục vụ top-20 của 5 hệ v4.1, mặc định H1, có tab `h1_new_hot` (PR #11).
+- Web, `steam-rec demo` và Kafka dùng chung **serving bundle v4.1** (14/12): top-20 của 15 hệ (gồm 3 model legacy),
+  mặc định H1, chọn hệ bằng dropdown đọc từ manifest; hit-rate Kafka của cả 15 hệ khớp tuyệt đối đáp án.
 
 Phần dưới là lý do. Câu hỏi đặt ra là **có thêm 1 slot "game mới đang hot" vào cuối top-20 hay không**.
 
@@ -73,7 +77,8 @@ Phát lại 2 tháng review giai đoạn test (153.695 review tích cực của 
   chọn vẫn chỉ dùng val.
 - **CF ở protocol B vẫn dùng index cũ** (cùng index với v3, để so sánh được).
 - **Không xét user hoàn toàn mới.** Phần này đã có `Demo.for_new_user` lo.
-- **Không chạy lại Spark ALS / CB / popularity** vì chúng chỉ chấm được game warm, và số đó đã có trong v3.
+- Spark ALS / CB TF-IDF / popularity toàn thời gian đã chạy lại theo protocol B v4.1 (14/12, stage `v4-legacy`, cùng
+  user, mask, catalog): warm khớp v3, full ALS 0,0498, popularity 0,0202, CB 0,0174, cold 0 (chỉ chấm game warm).
 
 ## Kèm theo
 
