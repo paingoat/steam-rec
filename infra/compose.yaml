@@ -204,8 +204,11 @@ services:
     container_name: steam-rec-web-backend
     environment:
       STEAM_REC_CORS: http://localhost:3000,http://127.0.0.1:3000
-    # data/lake: v2 bundle (catalog, CB cold-start, popularity); data/replay: v4.1 top-20 (h1 default), fetch_stream.py
-    volumes: [../data/lake:/opt/steam-rec/data/lake:ro, ../data/replay:/opt/steam-rec/data/replay:ro]
+      # re-ranking from Kafka (steam.web.events) when the infra/stream stack is up on steam-rec-net; without a broker
+      # the backend keeps events in memory (web/backend/rerank.py)
+      STEAM_REC_KAFKA: ${WEB_KAFKA_BOOTSTRAP:-kafka:9092}
+    # data/serving/v4.1: serving bundle (scripts/demo/fetch_serving.py): every system's top-20, catalog, CB tags
+    volumes: [../data/serving:/opt/steam-rec/data/serving:ro]
     # also publishes web-frontend's 3000: the frontend shares this network namespace (see below)
     ports: ["127.0.0.1:8000:8000", "127.0.0.1:3000:3000"]
     mem_limit: ${WEB_BACKEND_MEM_LIMIT:?}
