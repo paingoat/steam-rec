@@ -22,7 +22,8 @@ def write_bundle(root):
     n = len(apps)
     pq.write_table(pa.table({
         "app_id": pa.array(apps, pa.int32()), "item_idx": list(range(n)), "title": [f"g{a}" for a in apps],
-        "rating": ["ok"] * n, "positive_ratio": [90] * n, "price_final": [0.0] * n, "tags": [["a"]] * n,
+        "rating": ["ok"] * n, "positive_ratio": [90] * n, "price_final": [0.0] * n,
+        "tags": [["a"]] * (n - 1) + [["g_action"]],   # 900: its first tag matches 101's g_action column of the CB
         "genres": [["Action"]] * n, "indexed": [True] * 6 + [False]}), root / "catalog.parquet")
     pq.write_table(pa.table({"app_id": pa.array(apps, pa.int32()),
                              "pop_all": [60.0, 50, 40, 30, 20, 10, 0], "pop_30d": [1.0, 2, 3, 4, 5, 6, 99]}),

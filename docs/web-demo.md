@@ -72,7 +72,7 @@ API của backend (`web/backend/main.py`): `GET /api/models` (registry), `GET /a
 
 Nút "I just played this" (👍/👎) trên trang game → `POST /api/events` → topic Kafka **`steam.web.events`** (tách khỏi
 `steam.reviews` của replay) → consumer nhẹ trong backend giữ 10 event gần nhất mỗi user → `/api/recommend` bỏ game vừa
-chơi và sắp lại top-20 tính sẵn: điểm = 1/(60 + hạng) ± λ·cos_tag(game, game vừa chơi), λ = 0.004
+chơi và sắp lại top-20 tính sẵn: điểm = 1/(60 + hạng) ± λ·(cos_tag(game, game vừa chơi) − trung bình của list), λ = 0.01
 (`STEAM_REC_RERANK_LAMBDA`). Bật Kafka bằng `STEAM_REC_KAFKA=127.0.0.1:9094` (host) hoặc `kafka:9092` (container);
 không có Kafka thì event giữ trong bộ nhớ và tính năng vẫn chạy. `STEAM_REC_RERANK_REVIEWS=1`: đọc thêm `steam.reviews`.
 

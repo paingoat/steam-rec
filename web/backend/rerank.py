@@ -8,8 +8,9 @@ Event = một review/lượt chơi mới của user: {user_id, app_id, is_recomm
 
 Rule áp lên top-K tính sẵn khi gọi /api/recommend (list đóng băng không đổi):
 1. bỏ mọi game user vừa có event (đã chơi/review), list được backfill như mọi exclude;
-2. event tích cực trên game g: điểm = 1/(60 + hạng) + λ · max_g cos_tag(item, g)  (CB tag của bundle);
-3. event tiêu cực: trừ λ · max cos_tag(item, g);
+2. event tích cực trên game g: điểm = 1/(60 + hạng) + λ · s(item), s = max_g cos(item, truy vấn TF-IDF 5 tag đầu của g)
+   trừ đi trung bình của s trên cả list (rule chung: src/steam_rec/serving/rerank.py);
+3. event tiêu cực: trừ λ · s(item) tính tương tự;
 4. sắp lại theo điểm: chỉ đổi thứ tự trong list, ví dụ vừa chơi một game FPS thì game FPS trong list lên trên.
 """
 
@@ -27,7 +28,7 @@ import numpy as np
 
 LOG = logging.getLogger("steam_rec.web.rerank")
 TOPIC = os.environ.get("STEAM_REC_WEB_TOPIC", "steam.web.events")
-LAMBDA = float(os.environ.get("STEAM_REC_RERANK_LAMBDA", "0.004"))
+LAMBDA = float(os.environ.get("STEAM_REC_RERANK_LAMBDA", "0.01"))   # = steam_rec.serving.rerank.LAMBDA
 MAX_EVENTS = 10          # per user
 MAX_USERS = 50_000       # LRU bound of the in-memory store
 
@@ -126,41 +127,32 @@ class KafkaBridge:
         self.consumer.close()
 
 
-def tag_sim(demo, a: list[int], b: list[int]) -> np.ndarray:
-    """cos_tag between games a (rows) and b (cols), from the bundle's L2-normalised CB tag matrix; 0 if unknown."""
-    bundle = getattr(demo, "bundle", None)
-    if bundle is None or not a or not b:
-        return np.zeros((len(a), len(b)), np.float32)
-    idx = demo.games["item_idx"]
-    ia = [int(idx.get(x, -1)) for x in a]
-    ib = [int(idx.get(x, -1)) for x in b]
-    x = bundle.x_tag
-    sa = x[[max(i, 0) for i in ia]]
-    sb = x[[max(i, 0) for i in ib]]
-    s = np.asarray((sa @ sb.T).todense(), np.float32)
-    s[[k for k, i in enumerate(ia) if i < 0], :] = 0.0
-    s[:, [k for k, i in enumerate(ib) if i < 0]] = 0.0
-    return s
+_SIMS: dict[int, object] = {}
+
+
+def _sim(demo):
+    from steam_rec.serving.rerank import TagSim
+
+    if id(demo) not in _SIMS:
+        _SIMS.clear()
+        _SIMS[id(demo)] = TagSim(demo)
+    return _SIMS[id(demo)]
 
 
 def apply(demo, res: dict, events: list[dict], lam: float = LAMBDA) -> dict:
-    """res = for_user(...) computed with every event game excluded. Re-orders res["items"] by the rule above and
-    adds prev_rank / boost per item and a `rerank` block."""
+    """res = for_user(...) computed with every event game excluded. Re-orders res["items"] by the shared rule
+    (steam_rec.serving.rerank) and adds prev_rank / boost per item and a `rerank` block."""
+    from steam_rec.serving import rerank as rule
+
     items = res["items"]
-    pos = [int(e["app_id"]) for e in events if e.get("is_recommended", True)]
-    neg = [int(e["app_id"]) for e in events if not e.get("is_recommended", True)]
+    liked = [int(e["app_id"]) for e in events if e.get("is_recommended", True)]
+    disliked = [int(e["app_id"]) for e in events if not e.get("is_recommended", True)]
     apps = [int(it["app_id"]) for it in items]
-    boost = np.zeros(len(items), np.float32)
-    if pos:
-        boost += lam * tag_sim(demo, apps, pos).max(axis=1)
-    if neg:
-        boost -= lam * tag_sim(demo, apps, neg).max(axis=1)
-    score = np.array([1.0 / (60 + it["rank"]) for it in items], np.float32) + boost
-    order = np.argsort(-score, kind="stable")
+    b = rule.boosts(_sim(demo), apps, liked, disliked, lam)
     out = []
-    for new_rank, j in enumerate(order, 1):
+    for new_rank, j in enumerate(rule.order(np.array([it["rank"] for it in items]), b), 1):
         it = dict(items[j])
-        it["prev_rank"], it["rank"], it["boost"] = it["rank"], new_rank, round(float(boost[j]), 5)
+        it["prev_rank"], it["rank"], it["boost"] = it["rank"], new_rank, round(float(b[j]), 5)
         out.append(it)
     moved = sum(1 for it in out if it["rank"] != it["prev_rank"])
     return {**res, "items": out, "rerank": {"applied": True, "lambda": lam, "moved": moved}}
