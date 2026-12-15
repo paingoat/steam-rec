@@ -1,5 +1,6 @@
 "use client";
 
+import { Check } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { prettyTag } from "@/lib/api";
@@ -87,9 +88,9 @@ export function TagFilter({ vocab, genres, selected }: { vocab: string[]; genres
             <li key={t}>
               <Link
                 href={toggle(t)}
-                className={`block rounded-[2px] px-2 py-1.5 ${on ? "bg-surface-2 text-text" : "text-muted hover:bg-surface hover:text-text"}`}
+                className={`flex items-center gap-1.5 rounded-[2px] px-2 py-1.5 ${on ? "bg-surface-2 text-text" : "text-muted hover:bg-surface hover:text-text"}`}
               >
-                {on ? "✓ " : ""}
+                {on && <Check size={13} className="text-[#66c0f4]" aria-hidden />}
                 {prettyTag(t)}
               </Link>
             </li>

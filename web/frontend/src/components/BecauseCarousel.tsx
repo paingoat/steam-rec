@@ -14,7 +14,8 @@ function subtitle(row: BecauseRow): string {
     : `Your latest positive review · ${row.anchor.date}`;
 }
 
-// Hàng "Because You Played X" kiểu Steam: 4 thẻ một trang, mũi tên hai bên, chấm trang ở dưới
+// Hàng "More Like X" kiểu Steam (trước là "Because You Played X"; đổi để khác dòng lý do trên thẻ top-20):
+// 4 thẻ một trang, mũi tên hai bên, chấm trang ở dưới
 export function BecauseCarousel({ row }: { row: BecauseRow }) {
   const pages = Math.max(1, Math.ceil(row.items.length / PER_PAGE));
   const [page, setPage] = useState(0);
@@ -27,8 +28,8 @@ export function BecauseCarousel({ row }: { row: BecauseRow }) {
     <section className="rounded-[4px] bg-gradient-to-b from-[#1e3a56]/60 to-transparent px-2 pb-4 pt-5" data-testid="because-row">
       <div className="px-12">
         <h2 className="text-[22px] font-semibold text-white">
-          Because You Played{" "}
-          <Link href={`/game/${row.anchor.app_id}`} className="hover:text-link">
+          More Like{" "}
+          <Link href={`/game/${row.anchor.app_id}`} className="text-[#beee11] hover:text-link">
             {row.anchor.title}
           </Link>
         </h2>

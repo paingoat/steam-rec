@@ -39,6 +39,16 @@ export interface RecItem {
   // re-ranking theo event mới (web/backend/rerank.py): hạng trong list đóng băng trước khi sắp lại
   prev_rank?: number;
   boost?: number;
+  // lý do kiểu Steam, backend suy ra sau khi có list (web/backend/main.py: explain); không có = không giải thích được
+  reason?: RecReason;
+  // "trúng": user thật sự review tích cực game này sau ảnh chụp 01/11/2022 (replay giai đoạn test)
+  hit?: { date: string; hours: number };
+}
+
+export interface RecReason {
+  kind: "played" | "tags" | "popular"; // hàng xóm EASE của game đã chơi | chung tag | hệ popularity
+  games: { app_id: number; title: string; hours: number }[];
+  tags: string[];
 }
 
 export interface RerankEvent {

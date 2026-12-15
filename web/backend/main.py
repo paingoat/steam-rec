@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
+import numpy as np
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -175,7 +176,8 @@ def recommend_user(user_id: int, model: str | None = None,
         raise HTTPException(404, {"error": f"unknown model {model!r}", "models": d.models})
     events = state["events"].get(user_id) if rerank_events else []
     if not events:
-        return finish(d.for_user(user_id, model=model, exclude_app_ids=exclude), k=K_USER)
+        return mark_hits(user_id, explain(user_id, finish(d.for_user(user_id, model=model, exclude_app_ids=exclude),
+                                                              k=K_USER)))
     played = list(dict.fromkeys(int(e["app_id"]) for e in events))
     frozen = finish(d.for_user(user_id, model=model, exclude_app_ids=exclude), k=K_USER)
     res = finish(d.for_user(user_id, model=model, exclude_app_ids=[*(exclude or []), *played]), k=K_USER)
@@ -183,6 +185,72 @@ def recommend_user(user_id: int, model: str | None = None,
     in_list = {it["app_id"] for it in frozen["items"]}
     res["rerank"] |= {"removed": [a for a in played if a in in_list],
                       "events": [event_row(e) for e in reversed(events)]}
+    return mark_hits(user_id, explain(user_id, res))
+
+
+REPLAY = Path(os.environ.get("STEAM_REC_REPLAY")
+              or Path(__file__).resolve().parents[2] / "data" / "replay" / "replay_test.parquet")
+
+
+def replay_hits() -> dict[int, dict[int, dict]]:
+    """Review tích cực của user demo trong giai đoạn test (01/11 → 31/12/2022, data/replay/replay_test.parquet):
+    user_id -> {app_id: {date, hours}}. Cùng định nghĩa "hit" với hit-rate tham chiếu (docs/streaming-kafka.md mục 4).
+    Nạp lười một lần; thiếu file thì rỗng (không đánh dấu)."""
+    if "hits" not in state:
+        hits: dict[int, dict[int, dict]] = {}
+        if REPLAY.exists():
+            import pandas as pd
+            t = pd.read_parquet(REPLAY, columns=["user_id", "app_id", "is_recommended", "hours", "date"])
+            t = t[t["is_recommended"] & t["user_id"].isin(state["demo"].known)].sort_values("date")
+            for u, a, h, dt in zip(t["user_id"], t["app_id"], t["hours"], t["date"], strict=True):
+                hits.setdefault(int(u), {}).setdefault(int(a), {"date": str(dt), "hours": round(float(h), 1)})
+        else:
+            LOG.warning("no replay at %s: recommendations are not marked as hits", REPLAY)
+        state["hits"] = hits
+    return state["hits"]
+
+
+def mark_hits(user_id: int, res: dict) -> dict:
+    """Gắn `hit` cho game trong list mà user thật sự review tích cực sau ảnh chụp 01/11/2022 (model không biết trước)."""
+    mine = replay_hits().get(user_id, {})
+    for it in res["items"]:
+        if it["app_id"] in mine:
+            it["hit"] = mine[it["app_id"]]
+    return res
+
+
+def explain(user_id: int, res: dict) -> dict:
+    """Dòng lý do kiểu Steam ("Recommended because you played ...") cho từng game, suy ra sau khi đã có list (không
+    phải lý do bên trong model): game user review tích cực có game này trong top-50 hàng xóm EASE, không có thì game
+    trong lịch sử chung nhiều tag nhất (>= 2 tag), game của hệ popularity thì "popular". Thiếu history thì bỏ qua."""
+    d = state["demo"]
+    b = getattr(d, "bundle", None)
+    h = b.user_history(user_id) if b is not None and hasattr(b, "user_history") else None
+    if h is None or not len(h["app"]):
+        return res
+    games = d.games
+    played = {}  # app_id -> {app_id, title, hours}, chơi nhiều giờ nhất trước
+    for i in np.argsort(-h["hours"], kind="stable"):
+        a = int(h["app"][i])
+        if h["pos"][i] and a in games.index and a not in played:
+            played[a] = {"app_id": a, "title": games.at[a, "title"], "hours": round(float(h["hours"][i]), 1)}
+    via_nb: dict[int, list[dict]] = {}
+    for a, g in played.items():
+        for n in b.neighbors(a):
+            via_nb.setdefault(n, []).append(g)
+    tags = {a: [str(t) for t in (games.at[a, "tags"] if games.at[a, "tags"] is not None else [])] for a in played}
+    for it in res["items"]:
+        if it["source"].startswith("pop"):
+            it["reason"] = {"kind": "popular", "games": [], "tags": []}
+        elif it["app_id"] in via_nb:
+            it["reason"] = {"kind": "played", "games": via_nb[it["app_id"]][:3], "tags": []}
+        else:
+            own = [str(t) for t in (games.at[it["app_id"], "tags"] if games.at[it["app_id"], "tags"] is not None
+                                    else [])]
+            best = max(played, key=lambda a: len(set(own) & set(tags[a])), default=None)
+            shared = [t for t in own if best is not None and t in tags[best]]
+            if len(shared) >= 2:
+                it["reason"] = {"kind": "tags", "games": [played[best]], "tags": shared[:3]}
     return res
 
 
