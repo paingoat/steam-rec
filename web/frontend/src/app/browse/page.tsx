@@ -1,19 +1,20 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { BrowseRow } from "@/components/BrowseRow";
+import { GameImage } from "@/components/GameImage";
 import { TagFilter } from "@/components/TagFilter";
 import { getGenres, getTags, normTag, prettyTag, recommendByTags, searchGames, USING_MOCK } from "@/lib/api";
 
 export const metadata: Metadata = { title: "Browse" };
 
-// Ô "Top Categories" như browse.png; nền gradient thay cho ảnh ghép
+// Ô "Top Categories" như browse.png: ảnh một game tiêu biểu + lớp đen mờ; gradient là nền dự phòng khi ảnh lỗi
 const CATEGORIES = [
-  { tag: "action", bg: "from-[#5b3a29] to-[#2b1d17]" },
-  { tag: "rpg", bg: "from-[#2f3f6b] to-[#1a2140]" },
-  { tag: "free_to_play", bg: "from-[#2b5f86] to-[#173247]" },
-  { tag: "anime", bg: "from-[#2f6b45] to-[#173a25]" },
-  { tag: "co_op", bg: "from-[#8a5a24] to-[#4a2f12]" },
-  { tag: "racing", bg: "from-[#7a2f5c] to-[#3d1730]" },
+  { tag: "action", appId: 814380, title: "Sekiro: Shadows Die Twice", bg: "from-[#5b3a29] to-[#2b1d17]" },
+  { tag: "rpg", appId: 292030, title: "The Witcher 3: Wild Hunt", bg: "from-[#2f3f6b] to-[#1a2140]" },
+  { tag: "free_to_play", appId: 570, title: "Dota 2", bg: "from-[#2b5f86] to-[#173247]" },
+  { tag: "anime", appId: 524220, title: "NieR:Automata", bg: "from-[#2f6b45] to-[#173a25]" },
+  { tag: "co_op", appId: 548430, title: "Deep Rock Galactic", bg: "from-[#8a5a24] to-[#4a2f12]" },
+  { tag: "racing", appId: 1551360, title: "Forza Horizon 5", bg: "from-[#7a2f5c] to-[#3d1730]" },
 ];
 
 function first(v: string | string[] | undefined) {
@@ -41,9 +42,18 @@ export default async function BrowsePage({ searchParams }: PageProps<"/browse">)
           <Link
             key={c.tag}
             href={`/browse?tags=${c.tag}`}
-            className={`grid aspect-[4/3] place-items-center rounded-[4px] bg-gradient-to-br ${c.bg} text-lg font-semibold text-white shadow-[0_6px_18px_rgba(0,0,0,0.35)] transition-transform hover:scale-[1.03]`}
+            className={`group relative grid aspect-[4/3] place-items-center overflow-hidden rounded-[4px] bg-gradient-to-br ${c.bg} shadow-[0_6px_18px_rgba(0,0,0,0.35)] transition-transform hover:scale-[1.03]`}
           >
-            {prettyTag(c.tag)}
+            <GameImage
+              appId={c.appId}
+              title={c.title}
+              variant="capsule"
+              className="absolute inset-0 h-full w-full transition-transform duration-500 group-hover:scale-110"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/55 to-black/35 transition-colors group-hover:via-black/45 group-hover:to-black/25" />
+            <span className="relative text-lg font-semibold uppercase tracking-wider text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.8)]">
+              {prettyTag(c.tag)}
+            </span>
           </Link>
         ))}
       </div>
