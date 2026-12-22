@@ -208,7 +208,10 @@ services:
       # the backend keeps events in memory (web/backend/rerank.py)
       STEAM_REC_KAFKA: ${WEB_KAFKA_BOOTSTRAP:-kafka:9092}
     # data/serving/v4.1: serving bundle (scripts/demo/fetch_serving.py): every system's top-20, catalog, CB tags
-    volumes: [../data/serving:/opt/steam-rec/data/serving:ro]
+    # data/replay: replay_test.parquet marks the hit cards on Discover (same script downloads it)
+    volumes:
+      - ../data/serving:/opt/steam-rec/data/serving:ro
+      - ../data/replay:/opt/steam-rec/data/replay:ro
     # also publishes web-frontend's 3000: the frontend shares this network namespace (see below)
     ports: ["127.0.0.1:8000:8000", "127.0.0.1:3000:3000"]
     mem_limit: ${WEB_BACKEND_MEM_LIMIT:?}
