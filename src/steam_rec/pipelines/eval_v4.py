@@ -805,28 +805,22 @@ def run_v4_report(ctx: Ctx) -> dict:
 # Protocol B, test split, the 100k users of the `full` view (hash sample of users with a positive test review):
 # the snapshot a deployed system would serve on t_test. Rebuilt from the stored candidates (no fit), so the offline
 # ndcg of every exported list must equal the v4 report exactly (STREAM_GATE).
-NEW_HOT_SLOT = {"family": "H2_slots", "src": f"new_hot{NEW_HOT_DAYS}", "param": 1}
 STREAM_V4 = {
     "sasrec": "SASRec, own top-20 (indexed items only)",
     "ease": "EASE, own top-20 (indexed items only)",
     "pop_recent_ext": f"positives of the last {NEW['pop_recent_ext']['days']} days over the extended item space "
                       "(cold games included)",
-    "h1": "H1 = weighted RRF of SASRec (1.0) + EASE (0.25): v4.1 default",
-    "h1_new_hot": f"H1 with its last slot given to the top new release (first positive <= {NEW_HOT_DAYS} days "
-                  f"before t_test) ranked by positives of the last {NEW_HOT_DAYS} days, not in the history or "
-                  "in H1: option C (behind a flag)",
+    "h1": "Fusion = weighted RRF of SASRec (1.0) + EASE (0.25): v4.1 default",
 }
 STREAM_GATE = {"sasrec": REF, "ease": "ease", "pop_recent_ext": "pop_recent_ext",
-               "h1": "★ v4.0 = H1(sasrec+0.25·ease)", "h1_new_hot": label(NEW_HOT_SLOT)}
+               "h1": "★ v4.0 = H1(sasrec+0.25·ease)"}
 STREAM_TOL = 1e-5
 
 
-def stream_systems(c: dict, new_hot_side) -> dict[str, np.ndarray]:
-    """{model: [n_users, K] item_idx} for STREAM_V4; new_hot_side(base) -> {NEW_HOT_SLOT["src"]: side list}."""
-    base = base_list(c, V40)
+def stream_systems(c: dict) -> dict[str, np.ndarray]:
+    """{model: [n_users, K] item_idx} for STREAM_V4."""
     out = {m: own_top(c[m]) for m in ("sasrec", "ease", "pop_recent_ext")}
-    out["h1"] = base
-    out["h1_new_hot"] = apply_hybrid(NEW_HOT_SLOT, c, base, new_hot_side(base))
+    out["h1"] = base_list(c, V40)
     return out
 
 
@@ -850,9 +844,8 @@ def run_v4_stream(ctx: Ctx) -> dict:
     miss = [m for m in ("sasrec", "ease", "pop_recent_ext") if m not in c]
     if miss:
         raise RuntimeError(f"v4-stream needs the protocol-B test candidates of {miss}")
-    glob = new_hot_global(d.daily(), d.cut["test"], NEW_HOT_DAYS, d.rel())
     with phase("v4.stream.systems"):
-        tops = stream_systems(c, lambda base: {NEW_HOT_SLOT["src"]: personal_list(glob, sp.masks, base)})
+        tops = stream_systems(c)
     gate = stream_gate(tops, sp, ctx.get_json(ctx.art(NS, "report", "metrics.json"))["B"])
     LOG.info("v4 stream gate: %s", gate)
     if not DRY and not all(g["ok"] for g in gate.values()):

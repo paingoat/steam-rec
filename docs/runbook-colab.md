@@ -92,7 +92,7 @@ PHASES="train gpu.ease" scripts/colab/overnight.sh               # chỉ chạy 
 VER=v4 scripts/colab/overnight.sh                                # v4: fit A/B, rescore, view warm/full/cold, hybrid, report
 VER=v4 PHASES=v4.stream COLAB_GPU=cpu scripts/colab/overnight.sh # (cũ) top-20 của 5 hệ v4.1 cho Kafka
 VER=v4 COLAB_GPU=cpu COLAB_HIGHMEM=1 V4_CU_CAP=2 PHASES="v4.dry3 v4.legacy v4.report3 v4.serving" scripts/colab/overnight.sh
-                                                                 # model Spark legacy theo protocol B + serving bundle 15 hệ
+                                                                 # model Spark legacy theo protocol B + serving bundle 14 hệ
 ```
 
 | Exit code | Ý nghĩa | Làm gì |

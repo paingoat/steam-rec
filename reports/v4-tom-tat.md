@@ -2,6 +2,9 @@
 
 Run `20261207T160150Z-1aed5df-v3full`, 100k user test. Chỉ số là ndcg@20 kèm CI 95% (bootstrap 1000 lần theo user).
 
+> Từ 24/12/2026, hệ **H1** trong báo cáo này có tên là **Fusion** (ID `h1`), và `h1_new_hot` không còn được phục vụ.
+> Nội dung bên dưới giữ nguyên như lúc chạy.
+
 Tổng CU: v4.0 tốn 15,2, v4.1 tốn 4,6, tổng **19,8 CU**. Chi tiết: `reports/benchmark_v4.md`, `docs/runlog-v4.md`.
 
 ## Kết luận

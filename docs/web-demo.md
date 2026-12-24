@@ -11,8 +11,8 @@
 - Một snapshot, một quy chuẩn: protocol B (fit train+val, ảnh chụp ngày 01/11/2022), cùng 100k user (view full của v4),
   catalog mở rộng 46.418 game (cột `indexed`; game lạnh = ngoài index CF), mask = mọi review trước 01/11/2022.
   Mọi list là top-20, **không có score**.
-- **15 hệ** trong `manifest.json["models"]` (nhãn, nhóm, mô tả, ndcg@20 warm/full/cold protocol B khớp
-  `reports/benchmark_v4.md`, hit-rate Kafka tham chiếu): hybrid `h1` (mặc định), `h1_new_hot`; CF `sasrec`, `ease`,
+- **14 hệ** trong `manifest.json["models"]` (nhãn, nhóm, mô tả, ndcg@20 warm/full/cold protocol B khớp
+  `reports/benchmark_v4.md`, hit-rate Kafka tham chiếu): hybrid `h1` (Fusion, mặc định); CF `sasrec`, `ease`,
   `ials`, `two_tower`; content (gợi ý được game mới) `cb_ext`, `cb_emb_ext`, `two_tower_cold_fx`, `two_tower_cold`;
   popularity `pop_recent_ext`, `pop_recent`; legacy Spark `als_spark`, `cb_tfidf`, `popularity_all`.
   **Thêm model = export lại bundle + manifest**, web không cần sửa (dropdown đọc `GET /api/models`).
@@ -33,7 +33,7 @@
 ```bash
 uv sync --group web                                                   # Python 3.13, giống pipeline
 uv run --with huggingface_hub python scripts/demo/fetch_serving.py    # bundle -> verify SHA-256 -> data/serving/v4.1
-uv run steam-rec demo --env demo --user-id 671                        # kiểm tra nhanh: H1 (mặc định)
+uv run steam-rec demo --env demo --user-id 671                        # kiểm tra nhanh: Fusion (mặc định)
 uv run steam-rec demo --env demo --user-id 671 --model als_spark -k 20   # bất kỳ hệ nào trong manifest
 uv run steam-rec demo --env demo --tags "RPG,Open World" -k 5         # cold-start theo tag (có game mới)
 ```
@@ -79,7 +79,7 @@ API của backend (`web/backend/main.py`): `GET /api/models` (registry), `GET /a
   `GET /api/users/{user_id}/history?sort=recent|hours`; thư viện: `ServingDemo.because`, `ServingDemo.history`.
 - Đánh giá offline trên replay (`uv run python -m streaming.because_eval`, `reports/v4/because_eval.json`): hit-rate
   hàng "chơi nhiều nhất" 0.0582, hàng "review tích cực gần nhất" 0.0572, gộp 2 hàng (≤ 24 game) 0.1044, so với top-20
-  H1 0.1692; 5.531 hit của 2 hàng không có trong top-20 H1.
+  Fusion 0.1692; 5.531 hit của 2 hàng không có trong top-20 Fusion.
 
 ### Lý do gợi ý, Recent Activity và thẻ trúng (chỉ ở `web/`)
 
@@ -88,7 +88,7 @@ Phần này nằm hoàn toàn trong `web/backend/main.py` và frontend, không c
 - **Recent Activity**: đầu trang Discover hiện 8 game user review gần nhất (giờ chơi, thích/không thích), lấy từ
   `GET /api/users/{id}/history`, rồi tới thanh chọn model (dropdown + mô tả + chỉ số), rồi top-20.
 - **`reason`** (hàm `explain`): lý do kiểu Steam cho từng game, suy ra **sau khi** đã có list, dựa trên độ tương đồng;
-  không phải lý do bên trong model (SASRec/H1 không tự giải thích). Thứ tự ưu tiên:
+  không phải lý do bên trong model (SASRec/Fusion không tự giải thích). Thứ tự ưu tiên:
   1. `popular`: `source` bắt đầu bằng `pop` (hệ popularity, backfill).
   2. `played`: game nằm trong top-50 hàng xóm EASE (`item_neighbors.parquet`) của game user review **tích cực**;
      `games` = tối đa 3 game đó, chơi nhiều giờ nhất trước.
@@ -96,14 +96,14 @@ Phần này nằm hoàn toàn trong `web/backend/main.py` và frontend, không c
   4. Không khớp thì không có `reason` (thẻ không hiện khung lý do). User không có lịch sử thì bỏ qua.
 
   `{"kind": "played"|"tags"|"popular", "games": [{"app_id", "title", "hours"}], "tags": [...]}`. Đo trên 100k user:
-  `played` phủ 90,0% top-20 của H1 (SASRec 82,2%, EASE 100%), `played` hoặc chung ≥ 3 tag phủ ~99,9%.
+  `played` phủ 90,0% top-20 của Fusion (SASRec 82,2%, EASE 100%), `played` hoặc chung ≥ 3 tag phủ ~99,9%.
 - **`hit`** (hàm `mark_hits`, "thẻ trúng"): game trong list mà user thật sự review **tích cực** sau ảnh chụp 01/11/2022
   (giai đoạn test, tới 31/12/2022), model không biết trước. Cùng định nghĩa "hit" với hit-rate tham chiếu
   (`docs/streaming-kafka.md` mục 4). `{"date": "YYYY-MM-DD", "hours": float}`. Nguồn: **`data/replay/replay_test.parquet`**
   (`fetch_serving.py` tải cùng bundle; đổi đường dẫn bằng `STEAM_REC_REPLAY`), nạp lười một lần, chỉ giữ 100k user demo.
   Thiếu file thì không có thẻ trúng (log cảnh báo), mọi thứ khác vẫn chạy. Trên giao diện: ruy băng vàng có ngôi sao
   vắt chéo góc thẻ, ánh vàng loang từ góc và mép vỡ thành ô vuông lấp lánh (`HitPixels`).
-- Với H1, 23.567 / 100k user có ≥ 1 thẻ trúng (26.001 hit). User `625` (mẫu ở login) có 0 hit; `802717`, `7498875` có
+- Với Fusion, 23.567 / 100k user có ≥ 1 thẻ trúng (26.001 hit). User `625` (mẫu ở login) có 0 hit; `802717`, `7498875` có
   8/20 (nhưng `802717` trúng chủ yếu dòng "100 hidden …"), nên chọn user demo có hit trước khi trình bày.
 
 ### Re-ranking theo event mới (không phải model inference)
@@ -116,7 +116,7 @@ không có Kafka thì event giữ trong bộ nhớ và tính năng vẫn chạy.
 Topic `steam.web.events` được đọc từ đầu (log bền: backend khởi động lại vẫn có event; "Reset activity" ghi event
 `clear`). Rule dùng chung ở `src/steam_rec/serving/rerank.py` (truy vấn TF-IDF 5 tag đầu của game vừa chơi).
 
-Đánh giá offline trên replay (`uv run python -m streaming.rerank_eval`, H1, 153.695 review tích cực, 50.381 có review
+Đánh giá offline trên replay (`uv run python -m streaming.rerank_eval`, Fusion, 153.695 review tích cực, 50.381 có review
 trước đó của cùng user): hit@10 của list đóng băng 0.1082 → re-rank 0.1089 với λ = 0.01 (0.1089 với λ = 0.003,
 0.1080 với λ = 0.03). Tăng nhỏ (+0,7%), không có khoảng tin cậy, và λ được xem trên chính replay này: rule chủ yếu
 phục vụ trải nghiệm demo (bỏ game vừa chơi, đẩy game cùng thể loại lên), không thay cho retrain model.

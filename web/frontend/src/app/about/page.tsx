@@ -39,8 +39,8 @@ export default async function AboutPage() {
       <h1 className="text-2xl font-semibold">How the recommendations are made</h1>
       <p className="mt-2 max-w-[760px] text-[13px] leading-relaxed text-muted">
         A batch recommender built on the Kaggle &quot;Game Recommendations on Steam&quot; dataset. Data flows through a
-        Bronze → Silver → Gold lake, collaborative models (SASRec, EASE) are trained on a GPU and fused into the H1
-        hybrid, and each user&apos;s top-20 is precomputed as of 2022-11-01. A Kafka replay of the test period checks
+        Bronze → Silver → Gold lake, collaborative models (SASRec, EASE) are trained on a GPU and combined into the
+        Fusion hybrid, and each user&apos;s top-20 is precomputed as of 2022-11-01. A Kafka replay of the test period checks
         the same lists online. This website only reads those precomputed results.
       </p>
 

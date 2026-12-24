@@ -108,7 +108,7 @@ Artifact dưới `artifacts/<run_id>/v4/`:
 | Đường dẫn | Nội dung |
 |---|---|
 | `inputs/items` | `item_idx, app_id, avail, cold` + metadata, trên không gian mở rộng |
-| `inputs/daily` | `item_idx, day, n`: số review tích cực theo ngày của mọi user trên không gian mở rộng (cho `pop_recent_ext`, `new_hot`) |
+| `inputs/daily` | `item_idx, day, n`: số review tích cực theo ngày của mọi user trên không gian mở rộng (cho `pop_recent_ext` và các hybrid H6 của benchmark v4) |
 | `inputs/eval_<split>`, `inputs/meta.json` | target + mask theo view và split, số lượng |
 | `cand/<model>_<A\|B>_<split>.npz` | candidate: top-50 item được index và (với model content) top-20 item lạnh, kèm score; hybrid và report chỉ đọc file này |
 | `fit/<model>_<proto>.json`, `weights/<model>_<proto>.pt` | thông tin fit; weight torch (SASRec, Two-Tower), SHA-256 ghi ở `weights/<model>_B.json` |
@@ -116,13 +116,13 @@ Artifact dưới `artifacts/<run_id>/v4/`:
 
 ## Top-20 v4.1 cho streaming và demo (`artifacts/<run_id>/stream_v4/`), cũ: thay bằng serving bundle (mục cuối)
 
-Stage `v4-stream` (`run_v4_stream`) dựng lại top-20 của 5 hệ từ candidate protocol B, không fit lại, và kiểm tra
+Stage `v4-stream` (`run_v4_stream`) dựng lại top-20 của 4 hệ từ candidate protocol B, không fit lại, và kiểm tra
 ndcg@20 khớp report trước khi ghi. Sau đó `scripts/demo/verify_stream.py` tính đáp án hit-rate, `publish_stream.py`
 đưa lên HF (`replay/`), `scripts/demo/fetch_stream.py` tải về `data/replay/`.
 
 | File | Cột / nội dung |
 |---|---|
-| `topk_stream.parquet` | `user_id int64, app_id int32, rank int16 (1..20), model string, run_id string`; `model` ∈ {`sasrec`, `ease`, `pop_recent_ext`, `h1`, `h1_new_hot`}; 100k user × 20 × 5 = 10M dòng; **không có score** |
+| `topk_stream.parquet` | `user_id int64, app_id int32, rank int16 (1..20), model string, run_id string`; `model` ∈ {`sasrec`, `ease`, `pop_recent_ext`, `h1`}; 100k user × 20 × 4 = 8M dòng (file cũ trên HF có thêm `h1_new_hot`, 10M dòng); **không có score** |
 | `catalog.parquet` | `app_id, title, rating, positive_ratio, price_final, tags, indexed`: 46.418 game của không gian mở rộng, `indexed = false` là game lạnh |
 | `stream_manifest.json` | run_id, protocol, metric offline từng hệ, SHA-256, `reference_hit_rate` (đáp án streaming) |
 
@@ -145,7 +145,7 @@ Sau đó `verify_serving.py` (SHA, schema, user, hit-rate tham chiếu) → `pub
 | `cb_x_tag.npz`, `cb_tag_idf.npy`, `cb_tag_vocab.json` | TF-IDF nhị phân của token tag (+ `g_<genre>`, `c_<category>`, chuẩn hoá như CB v2), IDF kiểu Spark, hàng L2; hàng = `item_idx` |
 | `popularity.parquet` | `app_id, pop_all` (review tích cực trước t_test), `pop_30d` (30 ngày trước t_test, cùng luật `pop_recent_ext`) |
 | `history.parquet` | `user_id, app_id, date (YYYY-MM-DD), is_recommended, hours`: mọi review (cả tiêu cực) của 100k user trước t_test, từ Silver `recommendations`, game thuộc catalog mở rộng; 1.368.817 dòng. Nguồn của trang lịch sử và của X trong "Because you played X" |
-| `item_neighbors.parquet` | `app_id, neighbor_app_id, rank (1..50), score`: 50 hàng xóm tốt nhất theo trọng số EASE B[i, j] (protocol B, λ = 300, cùng model trong H1) của mỗi game trong index (30.715 game, 1.535.750 dòng). Gate: chấm lại view warm bằng B phải ra ndcg@20 EASE của report (0.070268, khớp). Manifest: mục `because` |
+| `item_neighbors.parquet` | `app_id, neighbor_app_id, rank (1..50), score`: 50 hàng xóm tốt nhất theo trọng số EASE B[i, j] (protocol B, λ = 300, cùng model trong Fusion) của mỗi game trong index (30.715 game, 1.535.750 dòng). Gate: chấm lại view warm bằng B phải ra ndcg@20 EASE của report (0.070268, khớp). Manifest: mục `because` |
 
 Model legacy (`v4-legacy`, `src/steam_rec/pipelines/eval_v4_legacy.py`): `popularity_all` (đếm train+val), `cb_tfidf`
 (kNN TF-IDF v2 × lịch sử train+val), `als_spark` (Spark ALS refit train+val, cấu hình chọn ở v2). Cùng user, mask,

@@ -24,7 +24,7 @@ import verify_stream as vs
 
 
 def load_model(d: Path, m: str, info: dict) -> pa.Table:
-    """One system's top-K (schema checked); read one at a time so 15 systems x 2M rows never sit in memory together."""
+    """One system's top-K (schema checked); read one at a time so 14 systems x 2M rows never sit in memory together."""
     cols = {c: t for c, t in vs.COLUMNS.items() if c != "run_id"}
     t = pq.read_table(d / info["file"], read_dictionary=["model"])
     for c, typ in cols.items():

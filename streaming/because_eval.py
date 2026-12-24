@@ -4,8 +4,8 @@
 
 Same events as the reference hit-rate (positive replay reviews of the bundle's 100k users, docs/streaming-kafka.md
 section 4). For each row kind (most played X, latest positive X) and for their union, hit-rate = share of those
-reviews whose game is in the row; H1's top-20 is reported next to it, together with the share of row hits that
-H1 does not already contain (what the rows add)."""
+reviews whose game is in the row; Fusion's (h1) top-20 is reported next to it, together with the share of row hits that
+Fusion does not already contain (what the rows add)."""
 
 from __future__ import annotations
 

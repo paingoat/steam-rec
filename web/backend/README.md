@@ -2,7 +2,7 @@
 
 FastAPI adapter around `steam_rec.serving` (see `docs/web-demo.md`). It serves the API contract in
 `web/frontend/README.md`. Everything comes from the **serving bundle v4.1** in `data/serving/v4.1`: personal lists of
-every system in the manifest (15 today, `h1` default, each system's top-20 loaded on first use), cold-start by tags and
+every system in the manifest (14 today, `h1` = Fusion default, each system's top-20 loaded on first use), cold-start by tags and
 similar games over the extended catalog, the popularity fallback (last 30 days). Rule-based re-ranking from Kafka
 events lives in `rerank.py`. Dependencies live in the `web` dependency group, not in `[project].dependencies`.
 
@@ -36,7 +36,7 @@ Windows machine). `find_run()` stays as a fallback: it scans `data/lake/artifact
 | `STEAM_REC_RERANK_LAMBDA` | `0.01` | weight of the tag-similarity boost |
 | `STEAM_REC_RERANK_REVIEWS` | unset | `1` = also read `steam.reviews` (replay) as events |
 | `STEAM_REC_RUN_ID` | newest full run in `data/lake` | deprecated fallback: pin the v2 bundle run |
-| `STEAM_REC_K_USER` | `20` | items per personal list (the new-hot slot of `h1_new_hot` is rank 20) |
+| `STEAM_REC_K_USER` | `20` | items per personal list |
 | `STEAM_REC_K` | `10` | items per similar / tag list |
 | `STEAM_REC_CORS` | `http://localhost:3000,http://127.0.0.1:3000` | allowed frontend origins (comma-separated) |
 

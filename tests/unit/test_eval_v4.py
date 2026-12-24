@@ -458,12 +458,10 @@ def _stream_lake(spark, tmp_path, monkeypatch):
                           "tags array<string>").write.parquet(ctx.uri(ctx.silver("game_catalog")))
     spark.createDataFrame([(i, 500 + i, i >= ni) for i in range(ni + nc)], "item_idx int, app_id int, cold boolean"
                           ).write.parquet(ctx.uri(ctx.art(v4.NS, "inputs", "items")))
-    glob = v4.new_hot_global(daily, cut, v4.NEW_HOT_DAYS, d.rel())
-    tops = v4.stream_systems(v4._cands(ctx, "B", "test"),
-                             lambda base: {v4.NEW_HOT_SLOT["src"]: v4.personal_list(glob, sp.masks, base)})
+    tops = v4.stream_systems(v4._cands(ctx, "B", "test"))
     report = {v4.STREAM_GATE[m]: {f"{v}_ndcg@20": {"mean": round(v4._view_ndcg(t, sp, v), 6)} for v in ("warm", "full")}
               for m, t in tops.items()}
-    return ctx, d, glob, report
+    return ctx, d, report
 
 
 def test_stream_v4_bundle(spark, tmp_path, monkeypatch):
@@ -471,8 +469,7 @@ def test_stream_v4_bundle(spark, tmp_path, monkeypatch):
 
     from steam_rec.models.gpu_common import lake_path
 
-    ctx, d, glob, report = _stream_lake(spark, tmp_path, monkeypatch)
-    assert list(glob) == [d.n_items + 1, 29]                     # new releases only, by recent positives
+    ctx, d, report = _stream_lake(spark, tmp_path, monkeypatch)
     ctx.put_json(ctx.art(v4.NS, "report", "metrics.json"), {"B": report})
     out = v4.run_v4_stream(ctx)
     assert all(out["gate"].values()) and set(out["models"]) == set(v4.STREAM_V4)
@@ -482,11 +479,6 @@ def test_stream_v4_bundle(spark, tmp_path, monkeypatch):
     for (m, u), g in t.groupby(["model", "user_id"]):
         assert sorted(g["rank"]) == list(range(1, 21)) and g["app_id"].is_unique, (m, u)
         assert 500 + (u - 1000) not in set(g["app_id"])            # history is masked
-    h1, nh = (t[t["model"] == m].sort_values(["user_id", "rank"]) for m in ("h1", "h1_new_hot"))
-    same = h1["app_id"].to_numpy() == nh["app_id"].to_numpy()
-    assert (h1["rank"].to_numpy()[~same] == 20).all()            # only the last slot changes
-    assert set(nh.loc[nh["rank"] == 20, "app_id"]) <= {500 + d.n_items + 1, 529} | set(h1.loc[h1["rank"] == 20, "app_id"])
-    assert (nh["app_id"] == 500 + d.n_items + 1).any()             # the cold new release is served, as its app_id
     assert (t.loc[t["model"].isin(["sasrec", "ease", "h1"]), "app_id"] < 500 + d.n_items).all()
     cat = pq.read_table(root / "catalog.parquet").to_pandas().set_index("app_id")
     assert len(cat) == d.n_ext and not cat.loc[500 + d.n_items, "indexed"] and cat.loc[500, "indexed"]
@@ -497,7 +489,7 @@ def test_stream_v4_bundle(spark, tmp_path, monkeypatch):
 
 
 def test_stream_v4_gate_fails_on_mismatch(spark, tmp_path, monkeypatch):
-    ctx, _, _, report = _stream_lake(spark, tmp_path, monkeypatch)
+    ctx, _, report = _stream_lake(spark, tmp_path, monkeypatch)
     report[v4.STREAM_GATE["h1"]]["full_ndcg@20"]["mean"] += 0.01
     ctx.put_json(ctx.art(v4.NS, "report", "metrics.json"), {"B": report})
     with pytest.raises(RuntimeError, match="do not reproduce"):

@@ -49,9 +49,9 @@ def test_known_user_precomputed_defaults_to_h1(client):
     assert res["items"][0]["score"] is None and res["items"][0]["price_final"] == 0.0
 
 
-def test_new_hot_cold_game_has_a_game_page(client):
-    items = client.get("/api/recommend/7", params={"model": "h1_new_hot"}).json()["items"]
-    assert items[-1]["app_id"] == 900 and items[-1]["indexed"] is False
+def test_cold_game_has_a_game_page(client):
+    items = client.get("/api/recommend/7", params={"model": "pop_recent_ext"}).json()["items"]
+    assert items[0]["app_id"] == 900 and items[0]["indexed"] is False
     g = client.get("/api/games/900").json()
     assert g["title"] == "g900" and g["indexed"] is False
     assert client.get("/api/games", params={"q": "g90"}).json()[0]["app_id"] == 900
@@ -94,7 +94,7 @@ def test_models_endpoint_lists_the_manifest(sclient):
     r = sclient.get("/api/models").json()
     assert r["default"] == "h1" and r["models"][0]["name"] == "h1" and r["models"][0]["default"]
     names = [x["name"] for x in r["models"]]
-    assert set(names) == {"h1", "h1_new_hot", "sasrec", "pop_recent_ext", "als_spark"}
+    assert set(names) == {"h1", "sasrec", "pop_recent_ext", "als_spark"}
     als = next(x for x in r["models"] if x["name"] == "als_spark")
     assert als["group"] == "legacy" and als["label"] == "ALS_SPARK"
 

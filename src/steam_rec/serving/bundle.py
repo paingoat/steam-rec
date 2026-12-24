@@ -236,7 +236,7 @@ class ServingDemo:
 
     def because(self, user_id: int, k: int = 12) -> dict:
         """"Because you played X" rows: X = most played game and latest positive review. Items = EASE neighbours of X
-        (the item-item model inside H1), games the user already reviewed removed; cold X or short lists are filled
+        (the item-item model inside Fusion), games the user already reviewed removed; cold X or short lists are filled
         by tag similarity over the extended catalog."""
         from steam_rec.serving.rerank import TagSim
 

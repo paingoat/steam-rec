@@ -35,8 +35,8 @@ def test_v41_default_is_h1_in_rank_order(demo_v41):
 
 
 def test_v41_cold_game_comes_from_extended_catalog(demo_v41):
-    items = demo_v41.for_user(7, "h1_new_hot")["items"]
-    assert items[-1]["app_id"] == 900 and items[-1]["title"] == "g900" and items[-1]["indexed"] is False
+    items = demo_v41.for_user(7, "pop_recent_ext")["items"]
+    assert items[0]["app_id"] == 900 and items[0]["title"] == "g900" and items[0]["indexed"] is False
     assert demo_v41.games.loc[900, "pop"] == 0.0 and demo_v41.games.loc[100, "pop"] == 6.0
 
 

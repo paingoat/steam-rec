@@ -11,7 +11,7 @@ from steam_rec.pipelines import eval_v4 as v4
 from steam_rec.pipelines import eval_v4_legacy as v4l
 from steam_rec.pipelines import serving_v41 as sv
 
-PRESENT = ["h1", "h1_new_hot", "sasrec", "ease", "pop_recent_ext"]
+PRESENT = ["h1", "sasrec", "ease", "pop_recent_ext"]
 
 
 def _report(tops, sp):
@@ -45,22 +45,17 @@ def _extras_lake(spark, ctx, d, monkeypatch):
 
 
 def _lake(spark, tmp_path, monkeypatch):
-    ctx, d, glob, _ = _stream_lake(spark, tmp_path, monkeypatch)
+    ctx, d, _ = _stream_lake(spark, tmp_path, monkeypatch)
     _extras_lake(spark, ctx, d, monkeypatch)
     monkeypatch.setattr(sv, "SERVING_V41", {m: sv.SERVING_V41[m] for m in PRESENT})
-    sp = d.split["test"]
-    tops = sv.build_systems(v4._cands(ctx, "B", "test"),
-                            lambda base: {v4.NEW_HOT_SLOT["src"]: v4.personal_list(glob, sp.masks, base)})
+    tops = sv.build_systems(v4._cands(ctx, "B", "test"))
     return ctx, d, tops
 
 
 def test_build_systems_matches_stream_export(spark, tmp_path, monkeypatch):
-    ctx, d, tops = _lake(spark, tmp_path, monkeypatch)
+    ctx, _, tops = _lake(spark, tmp_path, monkeypatch)
     assert set(tops) == set(PRESENT)
-    sp = d.split["test"]
-    glob = v4.new_hot_global(d.daily(), d.cut["test"], v4.NEW_HOT_DAYS, d.rel())
-    old = v4.stream_systems(v4._cands(ctx, "B", "test"),
-                            lambda base: {v4.NEW_HOT_SLOT["src"]: v4.personal_list(glob, sp.masks, base)})
+    old = v4.stream_systems(v4._cands(ctx, "B", "test"))
     for m in PRESENT:   # same lists as the v4.1 Kafka export
         assert np.array_equal(tops[m], old[m]), m
 

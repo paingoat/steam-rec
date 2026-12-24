@@ -1,7 +1,7 @@
 """FastAPI backend cho web demo: adapter mỏng quanh steam_rec.serving (xem docs/web-demo.md).
 
 Dữ liệu: serving bundle v4.1 (data/serving/v4.1, scripts/demo/fetch_serving.py). Danh sách model lấy từ manifest
-(GET /api/models), mặc định H1 = SASRec + 0.25·EASE; top-K từng model nạp lười khi được hỏi. Cold-start theo tag và
+(GET /api/models), mặc định Fusion (ID `h1`); top-K từng model nạp lười khi được hỏi. Cold-start theo tag và
 game tương tự dùng CB tag trên catalog mở rộng của bundle. Thiếu bundle thì quay về Demo cũ (v2 + data/replay).
 Những gì Demo chưa có (tìm theo tên, chi tiết game, game tương tự) viết ở đây.
 Chạy từ gốc repo:  uv run --group web uvicorn main:app --app-dir web/backend --port 8000
@@ -31,7 +31,7 @@ import rerank
 LOG = logging.getLogger("steam_rec.web")
 
 K = int(os.environ.get("STEAM_REC_K", "10"))  # game tương tự, cold-start theo tag, tìm kiếm
-K_USER = int(os.environ.get("STEAM_REC_K_USER", "20"))  # list cá nhân: đủ top-20 để thấy slot new-hot (hạng 20)
+K_USER = int(os.environ.get("STEAM_REC_K_USER", "20"))  # list cá nhân: đủ top-20 tính sẵn
 ORIGINS = os.environ.get("STEAM_REC_CORS", "http://localhost:3000,http://127.0.0.1:3000").split(",")
 NON_TAG_PREFIXES = ("g_", "c_")
 # Steam "genres" gồm cả loại phần mềm và nhãn nội dung; sidebar Genres chỉ giữ thể loại game
