@@ -10,7 +10,7 @@ from scipy import sparse
 
 from steam_rec.serving.bundle import ServingBundle, ServingDemo, has_bundle
 
-MODELS = {"h1": [103, 102, 101], "h1_new_hot": [103, 102, 900], "sasrec": [101, 103, 102],
+MODELS = {"h1": [103, 102, 101], "sasrec": [101, 103, 102],
           "pop_recent_ext": [900, 104, 105], "als_spark": [100, 101]}   # user 7; als_spark short (2 items)
 
 
@@ -77,19 +77,19 @@ def test_models_from_manifest_default_first(sd):
 def test_topk_is_lazy_and_lru_bounded(sd):
     b = sd.bundle
     assert b.loads == 0 and b.cached() == []
-    for m in ("h1", "sasrec", "h1", "h1_new_hot"):
+    for m in ("h1", "sasrec", "h1", "pop_recent_ext"):
         sd.for_user(7, m)
-    assert b.loads == 3 and b.cached() == ["h1", "h1_new_hot"]         # sasrec evicted (cache_size 2)
+    assert b.loads == 3 and b.cached() == ["h1", "pop_recent_ext"]     # sasrec evicted (cache_size 2)
     sd.for_user(7, "sasrec")
     assert b.loads == 4
     assert b.topk("h1").dtype == np.int32 and b.topk("h1").shape == (2, 3)
 
 
 def test_precomputed_rank_order_and_cold_flag(sd):
-    res = sd.for_user(7, "h1_new_hot")
-    assert res["mode"] == "precomputed:h1_new_hot" and res["run_id"] == "srv-test"
-    assert [r["app_id"] for r in res["items"]] == [103, 102, 900]
-    assert [r["indexed"] for r in res["items"]] == [True, True, False]
+    res = sd.for_user(7, "pop_recent_ext")
+    assert res["mode"] == "precomputed:pop_recent_ext" and res["run_id"] == "srv-test"
+    assert [r["app_id"] for r in res["items"]] == [900, 104, 105]
+    assert [r["indexed"] for r in res["items"]] == [False, True, True]
     assert all(r["score"] is None for r in res["items"])
     assert [r["app_id"] for r in sd.for_user(7)["items"]] == [103, 102, 101]   # default h1
 

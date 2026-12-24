@@ -157,7 +157,7 @@ def demo_cmd(
     user_id: int = typer.Option(None, "--user-id"),
     tags: str = typer.Option(None, "--tags", help="cold-start: comma-separated tags, e.g. 'RPG,Indie'"),
     model: str = typer.Option(None, "--model", help="any system of the serving bundle (data/serving/v4.1/manifest.json"
-                              ", default h1), e.g. h1 | h1_new_hot | sasrec | ease | als_spark | cb_tfidf"),
+                              ", default h1), e.g. h1 | sasrec | ease | als_spark | cb_tfidf"),
     exclude: str = typer.Option(None, "--exclude", help="comma-separated app_ids the user already reviewed"),
     k: int = typer.Option(10, "-k"),
     run_id: str = typer.Option(None, "--run-id"),

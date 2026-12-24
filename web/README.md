@@ -1,8 +1,8 @@
 # steam-rec web demo
 
 Next.js frontend (`web/frontend`) + FastAPI backend (`web/backend`) around `steam_rec.serving` (serving bundle v4.1).
-Personal lists are the precomputed top-20 of every system in the bundle manifest (15 today, default
-**H1 = SASRec + 0.25·EASE**), picked from a dropdown fed by `GET /api/models`; a system's lists are loaded on first
+Personal lists are the precomputed top-20 of every system in the bundle manifest (14 today, default
+**Fusion**, ID `h1`), picked from a dropdown fed by `GET /api/models`; a system's lists are loaded on first
 use. Similar games and browse-by-tags use the CB tag matrix of the extended catalog (new releases included).
 "I just played this" on a game page sends an event through Kafka (`steam.web.events`) and the feed is re-ranked by
 rule (`web/backend/rerank.py`). Read `docs/web-demo.md` first. Details: `web/frontend/README.md`, `web/backend/README.md`.

@@ -10,7 +10,8 @@ data/serving/v4.1/
   cb_x_tag.npz, cb_tag_idf.npy, cb_tag_vocab.json   CB tag (cold-start theo tag, game tương tự)
   popularity.parquet     pop_all, pop_30d (fallback cho user mới)
 data/replay/replay_test.parquet (+ replay_manifest.json): review giai đoạn test cho producer Kafka (--no-replay để bỏ).
-Chạy lại là an toàn: file đã có và đúng SHA thì không tải lại.
+Chạy lại là an toàn: file đã có và đúng SHA thì không tải lại; file topk/ của hệ đã bị bỏ khỏi manifest thì xoá
+(stream_job đọc cả thư mục topk/).
 """
 
 from __future__ import annotations
@@ -50,6 +51,10 @@ def main() -> None:
         if got != sha:
             raise SystemExit(f"{f}: sha256 {got} != manifest {sha} (xoá file và chạy lại)")
         print(f"ok  {a.out / f}")
+    for p in sorted((a.out / PREFIX / "topk").glob("*.parquet")):
+        if f"topk/{p.name}" not in man["files"]:
+            p.unlink()
+            print(f"removed  {p} (not in the manifest)")
     print(f"{man['version']} run {man['run_id']}: {len(man['models'])} models, default {man['default_model']}")
 
 

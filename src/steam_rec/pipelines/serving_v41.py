@@ -34,17 +34,13 @@ OUT = "serving_v41"
 SERVING_TOL = 1e-5
 VIEWS = ("warm", "full", "cold")
 
-# name -> label, group, description, build (own:<cand model> | h1 | h1_new_hot), gate (metrics.json B row)
+# name -> label, group, description, build (own:<cand model> | h1), gate (metrics.json B row)
 _OWN = lambda m: {"build": f"own:{m}", "gate": m}
 SERVING_V41: dict[str, dict] = {
-    "h1": {"label": "H1 · SASRec + EASE", "group": "hybrid", "default": True, "build": "h1",
+    "h1": {"label": "Fusion", "group": "hybrid", "default": True, "build": "h1",
            "gate": "★ v4.0 = H1(sasrec+0.25·ease)",
            "description": "Weighted reciprocal-rank fusion of the SASRec (1.0) and EASE (0.25) lists. "
                           "Chosen on validation: the v4.1 default."},
-    "h1_new_hot": {"label": "H1 + new-hot slot", "group": "hybrid", "build": "h1_new_hot",
-                   "gate": v4.label(v4.NEW_HOT_SLOT),
-                   "description": f"H1 with its last slot given to the most reviewed new release of the last "
-                                  f"{v4.NEW_HOT_DAYS} days that the user has not seen (option C, behind a flag)."},
     "sasrec": {"label": "SASRec", "group": "collaborative", **_OWN("sasrec"),
                "description": "Self-attentive sequential model over the user's ordered positive reviews. "
                               "Best single model."},
@@ -79,7 +75,7 @@ SERVING_V41: dict[str, dict] = {
 GROUP_ORDER = ["hybrid", "collaborative", "content", "popularity", "legacy"]
 
 
-def build_systems(c: dict, new_hot_side, names=None) -> dict[str, np.ndarray]:
+def build_systems(c: dict, names=None) -> dict[str, np.ndarray]:
     """{name: [n_users, K] item_idx} for the registry entries whose candidates are present."""
     base = v4.base_list(c, v4.V40) if "sasrec" in c and "ease" in c else None
     out = {}
@@ -90,8 +86,6 @@ def build_systems(c: dict, new_hot_side, names=None) -> dict[str, np.ndarray]:
                 out[name] = v4.own_top(c[b[4:]])
         elif b == "h1" and base is not None:
             out[name] = base
-        elif b == "h1_new_hot" and base is not None:
-            out[name] = v4.apply_hybrid(v4.NEW_HOT_SLOT, c, base, new_hot_side(base))
     return out
 
 
@@ -201,7 +195,7 @@ def history_frame(ctx: Ctx, users: np.ndarray, apps: set[int]) -> pd.DataFrame:
 
 
 def ease_weights(d: v4.V4Data, lam: float) -> np.ndarray:
-    """EASE B (protocol B: train+val positives, binary), the item-item model inside H1. CPU fp64 inversion."""
+    """EASE B (protocol B: train+val positives, binary), the item-item model inside Fusion (h1). CPU fp64 inversion."""
     from steam_rec.models import gpu_common as gc
     from steam_rec.models.ease import weights_np
 
@@ -299,9 +293,8 @@ def run_v4_serving(ctx: Ctx) -> dict:
     d = v4._v4(ctx)
     sp = d.split["test"]
     c = v4._cands(ctx, "B", "test")
-    glob = v4.new_hot_global(d.daily(), d.cut["test"], v4.NEW_HOT_DAYS, d.rel())
     with phase("v4.serving.systems"):
-        tops = build_systems(c, lambda base: {v4.NEW_HOT_SLOT["src"]: v4.personal_list(glob, sp.masks, base)})
+        tops = build_systems(c)
     missing = [m for m in SERVING_V41 if m not in tops]
     report = ctx.get_json(ctx.art(v4.NS, "report", "metrics.json"))["B"]
     g = gate(tops, sp, report)

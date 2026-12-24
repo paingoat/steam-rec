@@ -25,7 +25,7 @@ export const PIPELINE = [
   { step: "Silver", detail: "clean, dedup, DQ report" },
   { step: "Gold", detail: "global time split, k-core on train" },
   { step: "Models", detail: "SASRec · EASE (GPU) + Spark baselines" },
-  { step: "Hybrid", detail: "H1 = weighted RRF + new-hot slot" },
+  { step: "Fusion", detail: "weighted RRF of the ranked lists" },
   { step: "Top-20", detail: "precomputed per user, frozen 2022-11-01" },
   { step: "Kafka replay", detail: "online hit-rate, Spark Streaming" },
   { step: "This website", detail: "FastAPI + Next.js" },
@@ -43,8 +43,7 @@ export const CONTENT_TAGS = {
 export const NOTES = [
   "One global time split for everyone: models learn only from reviews before 2022-09-01, are tuned on Sep–Oct 2022 and tested once on Nov–Dec 2022 (the Autumn and Winter sales). Protocol B refits the chosen configs on train + validation before the test.",
   "Three test views: warm (the 100k evaluation users, targets in the CF index), full (100k users, all targets) and cold (86,345 users, only targets outside the index). 16% of test targets are new releases (first review ≤ 90 days before the cut-off), most of them outside the index. Collaborative models score 0 on cold, so putting cold games back costs every CF model about 15%.",
-  "H1 beats SASRec by +0.0022 full ndcg@20 [95% CI +0.0017; +0.0028] (paired bootstrap, 1000 replicates over users). Five content models (TF-IDF, MiniLM kNN, three Two-Tower variants) reach at most 0.012 on cold, while simply counting new hot games reaches 0.347.",
-  "The new-release slot adds +0.0110 full ndcg@20 on test, but validation does not confirm it: the gain depends on how long the CF index stays frozen (2 months in this test). Hence option C: H1 by default, the slot behind a flag.",
-  "Online check: replaying the test reviews through Kafka against the frozen top-20 keeps the offline order H1 > SASRec > EASE. The new-release slot leads (+17% over H1), but its edge fades from week to week because its list is frozen too.",
+  "Fusion beats SASRec by +0.0022 full ndcg@20 [95% CI +0.0017; +0.0028] (paired bootstrap, 1000 replicates over users). Five content models (TF-IDF, MiniLM kNN, three Two-Tower variants) reach at most 0.012 on cold, while simply counting new hot games reaches 0.347.",
+  "Online check: replaying the test reviews through Kafka against the frozen top-20 keeps the offline order Fusion > SASRec > EASE.",
   "The Spark baselines of v2 (ALS, CB TF-IDF, all-time popularity) are re-run on the same protocol B, users and catalog (legacy rows): they can only recommend games of the CF index, so their cold score is 0.",
 ];

@@ -1,6 +1,6 @@
 // Khớp với output của steam_rec.serving.demo.Demo (xem docs/web-demo.md)
 
-// Tên một hệ trong manifest của serving bundle v4.1 (GET /api/models); h1 = SASRec + 0.25·EASE là hệ mặc định.
+// Tên một hệ trong manifest của serving bundle v4.1 (GET /api/models); h1 (Fusion) là hệ mặc định.
 // Không hardcode danh sách: thêm model chỉ cần export bundle + manifest.
 export type Model = string;
 

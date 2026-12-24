@@ -26,14 +26,15 @@ SERVING_MANIFEST = Path("data/serving/v4.1/manifest.json")
 MANIFEST = SERVING_MANIFEST if SERVING_MANIFEST.exists() else Path("data/replay/stream_manifest.json")
 
 # Categorical slots in validated order (dataviz validator, light: worst adjacent CVD dE 9.1, normal-vision 19.9).
-# The model set comes from the manifest (v3: 4 models, v4.1: 5); a model's slot is fixed within its set, so its color
+# The model set comes from the manifest (v3: 4 models, v4.1: 4); a model's slot is fixed within its set, so its color
 # never depends on what else is on screen. Unknown models (none today) fall back to gray.
 COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#ee7fac"]
 OTHER = "#9c9a92"
-SETS = [["sasrec", "ease", "h1", "pop_recent_ext", "h1_new_hot"],   # v4.1: h1 = v4.1 default, h1_new_hot = option C
+SETS = [["sasrec", "ease", "h1", "pop_recent_ext"],   # v4.1: h1 (Fusion) = v4.1 default
         ["sasrec", "ease", "als", "pop_recent"]]                    # v3
-HIGHLIGHT = ["h1", "h1_new_hot"]   # the v4.1 production candidates: drawn thicker
-DEFAULT_SHOWN = SETS[0] + ["als_spark"]   # serving bundle v4.1 has 15 systems: the chart shows these by default
+HIGHLIGHT = ["h1"]   # the v4.1 default: drawn thicker
+NAMES = {"h1": "Fusion"}   # display names; the other systems are shown by their id
+DEFAULT_SHOWN = SETS[0] + ["als_spark"]   # serving bundle v4.1 has 14 systems: the chart shows these by default
 
 
 def model_order(names) -> list[str]:
@@ -106,8 +107,11 @@ def hot_section(hot: pd.DataFrame, days: int, top_n: int) -> None:
 def hitrate_section(hr: pd.DataFrame, shown: list[str] | None = None) -> None:
     ref = reference()["models"]
     order = model_order(ref)
+    hr = hr[hr["model"].isin(ref)]   # partials of an older run may hold a system that left the bundle
     chart_order = [m for m in order if not shown or m in shown]
+    chart_names = [NAMES.get(m, m) for m in chart_order]
     weekly = hr[hr["model"].isin(chart_order)].groupby(["week", "model"], as_index=False)[["events", "hits"]].sum()
+    weekly["model"] = weekly["model"].replace(NAMES)
     weekly["hit_rate"] = weekly["hits"] / weekly["events"]
     weekly["week"] = pd.to_datetime(weekly["week"])
 
@@ -118,10 +122,11 @@ def hitrate_section(hr: pd.DataFrame, shown: list[str] | None = None) -> None:
     base = alt.Chart(weekly).encode(
         x=alt.X("week:T", title="Tuần", axis=alt.Axis(format="%d/%m")),
         y=alt.Y("hit_rate:Q", title="Hit-rate", axis=alt.Axis(format=".2f")),
-        color=alt.Color("model:N", scale=model_scale(chart_order), title="Mô hình", sort=chart_order),
+        color=alt.Color("model:N", title="Mô hình", sort=chart_names,
+                        scale=alt.Scale(domain=chart_names, range=model_scale(chart_order).range)),
     )
     lines = base.mark_line().encode(strokeWidth=alt.condition(
-        alt.FieldOneOfPredicate(field="model", oneOf=HIGHLIGHT), alt.value(3.5), alt.value(2)))
+        alt.FieldOneOfPredicate(field="model", oneOf=[NAMES.get(m, m) for m in HIGHLIGHT]), alt.value(3.5), alt.value(2)))
     points = base.mark_point(size=64, filled=True).encode(
         opacity=alt.condition(hover, alt.value(1), alt.value(0)),
         tooltip=[alt.Tooltip("week:T", format="%d/%m/%Y"), "model",
@@ -139,7 +144,7 @@ def hitrate_section(hr: pd.DataFrame, shown: list[str] | None = None) -> None:
     if any("cold_hits" in ref[m] for m in tot["model"]):   # v4.1 exports: share of the hits that are cold games
         tot["trúng game lạnh (đủ replay)"] = [ref[m].get("cold_hits", 0) for m in tot["model"]]
     tot = tot.set_index("model").reindex([m for m in order if m in set(tot["model"])]).reset_index()
-    st.dataframe(tot, hide_index=True)
+    st.dataframe(tot.replace({"model": NAMES}), hide_index=True)
 
 
 def speed_section(metrics: pd.DataFrame) -> None:
@@ -177,7 +182,7 @@ def main() -> None:
             names = model_order(reference()["models"])
         except (OSError, KeyError, ValueError):
             names = []
-        shown = st.multiselect("Mô hình trên biểu đồ hit-rate", names,
+        shown = st.multiselect("Mô hình trên biểu đồ hit-rate", names, format_func=lambda m: NAMES.get(m, m),
                                default=[m for m in DEFAULT_SHOWN if m in names] or names)
 
     @st.fragment(run_every=refresh)

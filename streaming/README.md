@@ -1,19 +1,19 @@
 # streaming/
 
 Lớp streaming (Kafka + Spark Structured Streaming) của steam_rec: phát lại review giai đoạn test, tính game hot,
-hit-rate top-20 theo hệ gợi ý (v4.1: SASRec, EASE, H1, pop_recent_ext, H1 + slot game mới), throughput và độ trễ.
+hit-rate top-20 theo hệ gợi ý (v4.1: SASRec, EASE, Fusion, pop_recent_ext và các hệ khác trong bundle), throughput và độ trễ.
 
 **Đặc tả, dữ liệu, đáp án và quy tắc: [`docs/streaming-kafka.md`](../docs/streaming-kafka.md). Đọc trước khi viết code.**
 
 ```bash
-uv run --with huggingface_hub python scripts/demo/fetch_serving.py  # -> data/serving/v4.1 (top-20 của 15 hệ) + data/replay/
+uv run --with huggingface_hub python scripts/demo/fetch_serving.py  # -> data/serving/v4.1 (top-20 của 14 hệ) + data/replay/
 ```
 
 Ba quy tắc:
 
 1. Code streaming nằm trong thư mục này (docker-compose để ở `infra/stream/`).
 2. Không sửa `src/steam_rec/`, `configs/`, `scripts/colab/`, `scripts/demo/`.
-3. Phát lại hết replay thì hit-rate phải khớp `data/serving/v4.1/manifest.json["reference_hit_rate"]` (15 hệ;
+3. Phát lại hết replay thì hit-rate phải khớp `data/serving/v4.1/manifest.json["reference_hit_rate"]` (14 hệ;
    `stream_job --models a,b` để chỉ theo dõi một số hệ). Topic `steam.web.events` dành cho re-rank của web, không
    tính vào hit-rate.
 

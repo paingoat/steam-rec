@@ -48,7 +48,7 @@ dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute t
 - Dữ liệu không nằm trong git: **serving bundle v4.1** trên HF dataset public `paingoat/steam-rec-demo`
   (`serving/v4.1/`, không cần token, verify SHA-256):
   `uv run --with huggingface_hub python scripts/demo/fetch_serving.py` → `data/serving/v4.1/` (+ `data/replay/` cho Kafka).
-  Bundle có 15 hệ (manifest: nhãn, nhóm, ndcg protocol B, hit-rate tham chiếu), mặc định `h1` = SASRec + 0.25·EASE;
+  Bundle có 14 hệ (manifest: nhãn, nhóm, ndcg protocol B, hit-rate tham chiếu), mặc định `h1` = **Fusion** (SASRec + 0.25·EASE; tên cũ H1, ID giữ `h1`);
   top-K từng hệ nạp lười (LRU). Web lấy danh sách model từ `GET /api/models`: **thêm model = export bundle + manifest,
   không sửa web**. Bundle v2 (`fetch_bundle.py`) và `fetch_stream.py` đã deprecated.
 - Bundle còn có `history.parquet` (review trước 01/11/2022, có giờ chơi) và `item_neighbors.parquet` (top-50 hàng xóm
@@ -64,13 +64,13 @@ dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute t
   cổng cố định). Chỉ sửa `infra/stream/`; compose của phần chính là `infra/compose.yaml`, không đụng tới.
 - **Không sửa `src/steam_rec/`, `configs/`, `scripts/colab/`, `scripts/demo/`**; thư viện mới vào dependency group
   `stream` của `pyproject.toml`.
-- Dữ liệu: `uv run --with huggingface_hub python scripts/demo/fetch_serving.py` → `data/serving/v4.1/` (top-20 của 15
+- Dữ liệu: `uv run --with huggingface_hub python scripts/demo/fetch_serving.py` → `data/serving/v4.1/` (top-20 của 14
   hệ, mỗi hệ một file trong `topk/`, catalog, manifest có `reference_hit_rate`) và `data/replay/replay_test.parquet`.
   Không cần Colab/MinIO/Drive/token. `stream_job` đọc thư mục `topk/` (`--models` để chọn hệ).
 - **Không** dùng top-K của bundle v2 cũ (`data/lake/artifacts/<run>/topk`) cho hit-rate (che cả review giai đoạn test
   nên luôn bằng 0). `data/serving/v4.1/topk/` thì đúng (chỉ mask lịch sử trước 01/11/2022).
 - Tiêu chí đúng: phát lại hết replay thì hit-rate mỗi hệ khớp `data/serving/v4.1/manifest.json["reference_hit_rate"]`
-  (bundle 14/12, 15 hệ, đã E2E exact match: H1_new_hot 0.1974, H1 0.1692, SASRec 0.1638, EASE 0.1269, pop_recent_ext
+  (14 hệ, E2E exact match ngày 14/12: Fusion 0.1692, SASRec 0.1638, EASE 0.1269, pop_recent_ext
   0.1165, ALS Spark 0.1040, ... bảng đủ ở `docs/streaming-kafka.md` mục 4).
 - Top-K do stage `v4-serving` xuất (`VER=v4 PHASES=v4.serving COLAB_GPU=cpu COLAB_HIGHMEM=1 scripts/colab/overnight.sh`),
   rồi `scripts/demo/verify_serving.py` → `publish_serving.py`. Topic `steam.web.events` chỉ dành cho web (re-rank),

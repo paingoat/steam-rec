@@ -56,11 +56,11 @@ def demo(tmp_path, monkeypatch):
 
 @pytest.fixture
 def demo_v41(tmp_path, monkeypatch):
-    """v2 lake + fake data/replay: user 7 has h1 = 103, 102, 101 and h1_new_hot = 103, 102, 900 (900 is a cold game,
-    outside the CF index); pop_recent_ext = 900, 104, 105."""
+    """v2 lake + fake data/replay: user 7 has h1 = 103, 102, 101 and pop_recent_ext = 900, 104, 105 (900 is a cold game,
+    outside the CF index)."""
     sd = tmp_path / "replay"
     sd.mkdir()
-    lists = {"h1": [103, 102, 101], "h1_new_hot": [103, 102, 900], "pop_recent_ext": [900, 104, 105]}
+    lists = {"h1": [103, 102, 101], "pop_recent_ext": [900, 104, 105]}
     rows = [(7, a, r, m) for m, apps in lists.items() for r, a in enumerate(apps, 1)]
     rows.reverse()  # unsorted on disk: Demo must order by user, model, rank itself
     pq.write_table(pa.table({"user_id": pa.array([r[0] for r in rows], pa.int64()),
@@ -73,5 +73,5 @@ def demo_v41(tmp_path, monkeypatch):
                              "price_final": [0.0] * 7, "tags": [["a"]] * 7, "indexed": [True] * 6 + [False]}),
                    sd / "catalog.parquet")
     (sd / "stream_manifest.json").write_text(json.dumps(
-        {"run_id": "v41-test", "models": {m: {} for m in ("sasrec", "pop_recent_ext", "h1", "h1_new_hot")}}))
+        {"run_id": "v41-test", "models": {m: {} for m in ("sasrec", "pop_recent_ext", "h1")}}))
     return _v2_demo(tmp_path, monkeypatch, sd)

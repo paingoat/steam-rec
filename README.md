@@ -1,7 +1,7 @@
 # steam-rec
 
 **Hệ thống gợi ý game Steam theo lô (batch), có kiểm chứng online.** Spark ELT chạy trên lake Bronze → Silver → Gold.
-Các model collaborative filtering (SASRec, EASE) được huấn luyện trên GPU rồi trộn thành hệ hybrid **H1**. Đánh giá dùng
+Các model collaborative filtering (SASRec, EASE) được huấn luyện trên GPU rồi trộn thành hệ hybrid **Fusion**. Đánh giá dùng
 một global temporal split không rò rỉ, với ba view warm / full / cold. Top-20 tính sẵn được phục vụ qua demo offline,
 web app Next.js + FastAPI, và được kiểm lại bằng cách phát lại review qua Kafka + Spark Structured Streaming.
 
@@ -16,12 +16,12 @@ web app Next.js + FastAPI, và được kiểm lại bằng cách phát lại re
 | | |
 |---|---|
 | **Dữ liệu** | Kaggle *Game Recommendations on Steam* v28: 41.2M review, 14.3M user, 50.9k game (10/2010 → 12/2022) |
-| **Hệ mặc định (v4.1)** | **H1 = SASRec + 0.25·EASE**, trộn bằng weighted RRF. Phương án C: thêm 1 slot "game mới đang hot" (`h1_new_hot`), bật bằng cờ |
+| **Hệ mặc định (v4.1)** | **Fusion** (ID `h1`): weighted RRF của SASRec (1.0) và EASE (0.25) |
 | **Model đã thử** | SASRec, EASE, Two-Tower (GPU, Colab A100) · iALS · Spark ALS, popularity, CB TF-IDF · CB MiniLM · popularity 30 ngày |
-| **Kết quả offline** | H1 test ndcg@20 **warm 0.1004 / full 0.0855** (100k user, protocol B), hơn SASRec +0.0022 full [CI 95% +0.0017; +0.0028], gấp khoảng 1.7 lần Spark ALS (warm 0.0581) |
-| **Kết quả online** | Phát lại 2 tháng test qua Kafka: hit-rate H1 **0.1692** > SASRec 0.1638 > EASE 0.1269; H1 + slot new-hot **0.1974** |
+| **Kết quả offline** | Fusion test ndcg@20 **warm 0.1004 / full 0.0855** (100k user, protocol B), hơn SASRec +0.0022 full [CI 95% +0.0017; +0.0028], gấp khoảng 1.7 lần Spark ALS (warm 0.0581) |
+| **Kết quả online** | Phát lại 2 tháng test qua Kafka: hit-rate Fusion **0.1692** > SASRec 0.1638 > EASE 0.1269 |
 | **Quy mô** | 21.4M tương tác train × 3.0M user × 30.7k game; Spark ELT ≈ 30 phút trên một VM 8 vCPU; v3 + v4 tốn 22.2 + 19.8 CU Colab |
-| **Phục vụ** | Serving bundle v4.1: top-20 tính sẵn của 15 hệ (100k user, chụp ngày 01/11/2022, chọn hệ trên web), cold-start theo tag/genre, fallback popularity, "Because You Played X" (hàng xóm EASE), lịch sử chơi, re-rank theo rule từ event Kafka; không cần Spark hay GPU khi phục vụ |
+| **Phục vụ** | Serving bundle v4.1: top-20 tính sẵn của 14 hệ (100k user, chụp ngày 01/11/2022, chọn hệ trên web), cold-start theo tag/genre, fallback popularity, "Because You Played X" (hàng xóm EASE), lịch sử chơi, re-rank theo rule từ event Kafka; không cần Spark hay GPU khi phục vụ |
 
 ---
 
@@ -49,8 +49,8 @@ flowchart LR
     S --> G[Gold<br/>global temporal split · k-core trên train · id map]
     G --> T[Train<br/>Spark: popularity · ALS · CB<br/>GPU: SASRec · EASE · Two-Tower]
     T --> E[Evaluate v4<br/>warm / full / cold · paired bootstrap]
-    E --> H[Hybrid H1<br/>weighted RRF + slot new-hot]
-    H --> X[Serving bundle v4.1<br/>top-20 của 15 hệ + catalog mở rộng]
+    E --> H[Fusion<br/>weighted RRF]
+    H --> X[Serving bundle v4.1<br/>top-20 của 14 hệ + catalog mở rộng]
     X --> HF[(HF Hub<br/>dataset public)]
     HF --> D[Demo / Web app<br/>pyarrow + numpy]
     HF --> P[Kafka replay<br/>review giai đoạn test]
@@ -79,8 +79,7 @@ SASRec. Hit-rate online lấy từ lần phát lại Kafka (153,695 review tích
 | Hệ | warm | full | cold | full recall@20 | Δ full so với SASRec [CI 95%] | hit-rate online |
 |---|---:|---:|---:|---:|---|---:|
 | SASRec | 0.0978 | 0.0833 | 0.0000 | 0.1853 | — | 0.1638 |
-| **H1 = SASRec + 0.25·EASE (RRF)** | **0.1004** | 0.0855 | 0.0000 | 0.1884 | +0.0022 [+0.0017, +0.0028] | 0.1692 |
-| H1 + 1 slot new-hot (`h1_new_hot`) | 0.0986 | **0.0943** | 0.0640 | **0.2258** | **+0.0110 [+0.0104, +0.0117]** | **0.1974** |
+| **Fusion** (`h1`) | **0.1004** | **0.0855** | 0.0000 | **0.1884** | **+0.0022 [+0.0017, +0.0028]** | **0.1692** |
 | EASE | 0.0703 | 0.0601 | 0.0000 | 0.1341 | -0.0232 [-0.0243, -0.0221] | 0.1269 |
 | Popularity 30 ngày, có game mới (`pop_recent_ext`) | 0.0331 | 0.0842 | **0.3471** | 0.1448 | +0.0009 [-0.0010, +0.0027] | 0.1165 |
 | Two-Tower (content cho game lạnh) | 0.0662 | 0.0574 | 0.0061 | 0.1262 | -0.0259 [-0.0269, -0.0248] | — |
@@ -92,12 +91,12 @@ Kết luận chính ([`reports/v4-tom-tat.md`](reports/v4-tom-tat.md)):
    test là game mới phát hành, và CF không gợi ý được game chưa có trong index.
 2. **Model content không giải được bài toán game lạnh.** Năm model content (TF-IDF, MiniLM kNN, ba biến thể Two-Tower)
    đạt tối đa cold 0.012. Trong khi đó, chỉ đếm "game mới đang hot" đã đạt cold 0.347.
-3. **H1 là hệ warm tốt nhất.** H1 hơn SASRec một chút nhưng có ý nghĩa thống kê ở mọi view. Bước chọn trên val
-   (185 cấu hình) cho H1, và các biến thể mới chỉ hoà với H1 (ví dụ `H5_adaptive:new_hot90(2)`, cùng val full 0.1010).
-   Hệ mặc định là H1.
-4. **Slot new-hot là phương án C (bật bằng cờ).** Trên test, slot này tăng full +0.0110, nhưng val không xác nhận được
-   lợi ích, vì lợi ích phụ thuộc vào chu kỳ retrain: index CF bị đóng băng 2 tháng trong kịch bản test. Online, lợi thế
-   của slot giảm dần từ +0.060 ở tuần đầu xuống +0.003 ở tuần cuối, vì danh sách game hot cũng bị đóng băng.
+3. **Fusion là hệ warm tốt nhất.** Fusion hơn SASRec một chút nhưng có ý nghĩa thống kê ở mọi view. Bước chọn trên val
+   (185 cấu hình) cho Fusion, và các biến thể mới chỉ hoà với Fusion (cùng val full 0.1010).
+   Hệ mặc định là Fusion.
+
+"Fusion" là tên mới của hệ ghi là **H1** trong report và nhật ký cũ; ID trong code, bundle và URL vẫn là `h1`. Hệ thử
+nghiệm `h1_new_hot` đã bỏ khỏi bundle, web và Kafka ngày 24/12/2026; số liệu của nó còn trong report benchmark.
 
 Bảng đầy đủ (protocol A/B, cold-new/cold-tail, coverage, mọi hybrid):
 [`reports/benchmark_v4.md`](reports/benchmark_v4.md). Nhật ký chạy: [`docs/runlog-v4.md`](docs/runlog-v4.md).
@@ -108,8 +107,8 @@ Bảng đầy đủ (protocol A/B, cold-new/cold-tail, coverage, mọi hybrid):
 |---|---|---|---|
 | v2 | Spark: popularity, ALS, CB TF-IDF; global temporal split | ALS recall@20 0.1243, ndcg@20 0.0552 | [`benchmark.md`](reports/benchmark.md), [`benchmark_notes.md`](reports/benchmark_notes.md) |
 | v3 | Thêm SASRec, EASE, iALS, Two-Tower, CB embedding (GPU); protocol A/B | SASRec ndcg@20 0.0980 so với ALS 0.0581 (protocol B) | [`benchmark_v3.md`](reports/benchmark_v3.md), [`runlog-v3.md`](docs/runlog-v3.md) |
-| v4 / v4.1 | View warm/full/cold, CI 95%, hybrid, game lạnh | H1 mặc định, slot new-hot phương án C | [`benchmark_v4.md`](reports/benchmark_v4.md), [`v4-tom-tat.md`](reports/v4-tom-tat.md) |
-| stream | Kafka replay top-20 của 15 hệ (serving bundle v4.1) | hit-rate khớp tuyệt đối đáp án cho cả 15 hệ | [`streaming-kafka.md`](docs/streaming-kafka.md), [`streaming-report.md`](docs/streaming-report.md) |
+| v4 / v4.1 | View warm/full/cold, CI 95%, hybrid, game lạnh | Fusion là hệ mặc định | [`benchmark_v4.md`](reports/benchmark_v4.md), [`v4-tom-tat.md`](reports/v4-tom-tat.md) |
+| stream | Kafka replay top-20 của 14 hệ (serving bundle v4.1) | hit-rate khớp tuyệt đối đáp án cho cả 14 hệ | [`streaming-kafka.md`](docs/streaming-kafka.md), [`streaming-report.md`](docs/streaming-report.md) |
 
 Kết quả v1 (leave-last-out theo từng user) **không so sánh trực tiếp** được với các bản trên.
 
@@ -132,7 +131,7 @@ Số liệu offline phải phản ánh đúng những gì model gặp khi triể
 - **Mask lịch sử.** Ứng viên gợi ý loại bỏ mọi game user đã review trước cutoff của cửa sổ.
 - **Khoảng tin cậy.** Poisson bootstrap 1000 lần theo user; Δ giữa hai hệ là paired bootstrap trên cùng các lần lấy mẫu.
 - **Test một lần.** Hyperparameter và hybrid được chọn trên validation; test chỉ chạy một lần. Các biến thể thiết kế
-  sau khi đã thấy kết quả test v4.0 (H5, H6 `new_hot`, β > 1) được ghi rõ trong report, và bước chọn vẫn chỉ dùng val.
+  sau khi đã thấy kết quả test v4.0 (H5, H6, β > 1) được ghi rõ trong report, và bước chọn vẫn chỉ dùng val.
 
 Data quality check (mức fail hoặc warn) chạy ở Silver: schema, trùng lặp, toàn vẹn khóa ngoại (`app_id`, `user_id`),
 độ phủ metadata theo game và theo tương tác tích cực. Sau khi bổ sung metadata, 99.8% tương tác tích cực nằm trên game
@@ -145,17 +144,17 @@ Cần [uv](https://docs.astral.sh/uv/) và Python 3.13. Không cần Spark, Dock
 ```bash
 uv sync
 uv run --with huggingface_hub python scripts/demo/fetch_serving.py  # ~60 MB -> data/serving/v4.1 (+ data/replay cho Kafka)
-uv run steam-rec demo --env demo --user-id 671                       # H1 (mặc định)
+uv run steam-rec demo --env demo --user-id 671                       # Fusion (mặc định)
 ```
 
 ```bash
-uv run steam-rec demo --env demo --user-id 671 --model h1_new_hot -k 20   # bất kỳ hệ nào trong manifest (15 hệ)
+uv run steam-rec demo --env demo --user-id 671 --model sasrec -k 20       # bất kỳ hệ nào trong manifest (14 hệ)
 uv run steam-rec demo --env demo --user-id 671 --model als_spark           # baseline Spark ALS (legacy, protocol B)
 uv run steam-rec demo --env demo --tags "RPG,Open World"                  # cold-start theo tag (dùng được cả genre như g_rpg)
 uv run steam-rec demo --env demo --user-id 1 --exclude 440,570            # user lạ: popularity, bỏ các game đã review
 ```
 
-Script kiểm tra SHA-256. Bundle có 15 hệ (hybrid H1/H1 + new-hot, SASRec, EASE, iALS, Two-Tower, các model content,
+Script kiểm tra SHA-256. Bundle có 14 hệ (Fusion, SASRec, EASE, iALS, Two-Tower, các model content,
 popularity, và 3 baseline Spark v2 chạy lại theo protocol B), cùng một ảnh chụp ngày 01/11/2022, không có score.
 Game nằm ngoài index CF (game mới ra) được đánh dấu `[new]`. API thư viện (`ServingDemo.for_user`, `for_new_user`)
 và định dạng output được mô tả trong [`docs/web-demo.md`](docs/web-demo.md).
@@ -163,14 +162,14 @@ và định dạng output được mô tả trong [`docs/web-demo.md`](docs/web-
 ## Web app
 
 Giao diện kiểu cửa hàng Steam, dùng chung `ServingDemo` (serving bundle v4.1):
-- Discovery Feed hiện top-20 cá nhân, dropdown chọn 1 trong 15 hệ lấy từ manifest (mặc định H1; thêm model chỉ cần
+- Discovery Feed hiện top-20 cá nhân, dropdown chọn 1 trong 14 hệ lấy từ manifest (mặc định Fusion; thêm model chỉ cần
   export bundle), và badge cho game mới ngoài index CF.
 - Trang game kèm game tương tự (cả game mới) và nút "I just played this": event đi qua Kafka `steam.web.events`, feed
   bỏ game vừa chơi và đẩy game cùng thể loại lên (re-rank theo rule, không phải inference).
 - Hai hàng "Because You Played X" kiểu Steam dưới top-20 (X = game chơi nhiều nhất và game review tích cực gần nhất,
   gợi ý = hàng xóm EASE của X), và trang lịch sử chơi mở từ menu tài khoản ở góc trên bên phải.
 - Duyệt theo tag và genre, tìm game theo tên.
-- Trang About trình bày benchmark của 15 hệ và hit-rate online, đọc từ manifest.
+- Trang About trình bày benchmark của 14 hệ và hit-rate online, đọc từ manifest.
 
 ```bash
 # sau phần Bắt đầu nhanh (data/serving/v4.1 đã có); thêm STEAM_REC_KAFKA=127.0.0.1:9094 để re-rank qua Kafka
@@ -204,8 +203,8 @@ uv run python -m streaming.check_reference                              # phải
 uv run --group stream streamlit run streaming/dashboard.py              # dashboard: http://localhost:8501
 ```
 
-- **Đúng.** Phát lại toàn bộ replay thì hit-rate của cả 15 hệ khớp tuyệt đối với đáp án tính offline (14/12).
-- **Thứ tự.** Thứ tự offline vẫn giữ nguyên khi chạy online: H1 > SASRec > EASE (H1 hơn SASRec ở 8/9 tuần).
+- **Đúng.** Phát lại toàn bộ replay thì hit-rate của cả 14 hệ khớp tuyệt đối với đáp án tính offline (14/12).
+- **Thứ tự.** Thứ tự offline vẫn giữ nguyên khi chạy online: Fusion > SASRec > EASE (Fusion hơn SASRec ở 8/9 tuần).
 - **Throughput và latency.** Từ 100 đến 5,000 review/s, job theo kịp hoàn toàn (p50 ≈ 0.7 s, p95 ≈ 1.9 s). Ở 20,000
   review/s, job xử lý được khoảng 18,000/s và p95 tăng lên 5.1 s.
 
@@ -251,7 +250,7 @@ Code được gửi lên VM dưới dạng snapshot, Bronze tải thẳng trên 
 scripts/colab/overnight.sh                                       # v3: Spark ELT + model Spark + model GPU, evaluate, report
 VER=v4 scripts/colab/overnight.sh                                # v4: fit A/B, rescore, view warm/full/cold, hybrid, report
 VER=v4 COLAB_GPU=cpu COLAB_HIGHMEM=1 PHASES="v4.legacy v4.report3 v4.serving" scripts/colab/overnight.sh
-                                                                 # model Spark legacy (protocol B) + serving bundle 15 hệ
+                                                                 # model Spark legacy (protocol B) + serving bundle 14 hệ
 ```
 
 Quy tắc vận hành (hỏi trước khi tiêu CU, timeout, checkpoint, dừng VM) ở
@@ -275,7 +274,7 @@ src/steam_rec/
   models/        popularity, pop_recent, ALS, iALS, CB TF-IDF / embedding, EASE, SASRec, Two-Tower,
                  bộ chấm top-K dùng chung có mask lịch sử
   evaluation/    Recall / NDCG / coverage (Python + Spark), bootstrap, báo cáo benchmark
-  serving/       ServingBundle / ServingDemo (pyarrow + numpy): top-20 của 15 hệ nạp lười, cold-start theo tag,
+  serving/       ServingBundle / ServingDemo (pyarrow + numpy): top-20 của 14 hệ nạp lười, cold-start theo tag,
                  fallback, rule re-rank dùng chung cho web và đánh giá offline
   storage/       store S3 / local, đường dẫn lake, export bundle và import có kiểm tra
   common/        config (pydantic + YAML), Spark session, run_id, logging
@@ -317,9 +316,7 @@ Test Spark của streaming chạy trong container (xem [`streaming/README.md`](s
 
 ## Lộ trình
 
-- Chốt chu kỳ retrain CF và quyết định slot new-hot: A/B test phương án C, hoặc chạy offline "val rolling" (refit tới
-  t_val, chấm ngay cửa sổ sau).
-- Làm mới danh sách "game mới đang hot" hằng ngày từ streaming, thay vì đóng băng cùng top-20.
+- Chốt chu kỳ retrain CF bằng cách chạy offline "val rolling" (refit tới t_val, chấm ngay cửa sổ sau).
 - Retrain định kỳ qua Airflow (refit trên toàn bộ dữ liệu để phục vụ), kèm monitoring hit-rate và drift theo tuần.
 - Chấm điểm online từ embedding/factor đã export, để phục vụ mọi user thay vì chỉ user có top-K tính sẵn.
 - Crawler tăng dần cho Steam Web API (`playtime_at_review`, dữ liệu 2023+, game mới) với namespace user riêng.

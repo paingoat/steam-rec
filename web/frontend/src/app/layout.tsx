@@ -18,7 +18,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: { default: "Steam", template: "%s :: Steam" },
   description:
-    "Steam game recommendation demo: per-user top-20 of the v4.1 systems (H1 = SASRec + EASE by default) and similar games by tags.",
+    "Steam game recommendation demo: per-user top-20 of the v4.1 systems (Fusion by default) and similar games by tags.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

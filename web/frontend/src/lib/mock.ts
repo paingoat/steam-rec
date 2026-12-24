@@ -6,7 +6,7 @@ type Row = [app_id: number, title: string, rating: string, positive_ratio: numbe
 
 type Group = "cf" | "content" | "popular";
 // Model v4.1 -> nhóm dữ liệu giả (CF cá nhân hoá hay popularity)
-const GROUP: Record<string, Group> = { h1: "cf", h1_new_hot: "cf", sasrec: "cf", ease: "cf", pop_recent_ext: "popular" };
+const GROUP: Record<string, Group> = { h1: "cf", sasrec: "cf", ease: "cf", pop_recent_ext: "popular" };
 
 // Manifest giả (khi chưa nối backend): vài hệ đại diện cho mỗi nhóm
 const mm = (name: string, label: string, group: string, order: number, full: number) => ({
@@ -18,11 +18,10 @@ export const MOCK_MODELS: ModelsResponse = {
   run_id: "mock",
   groups: ["hybrid", "collaborative", "popularity"],
   models: [
-    mm("h1", "H1 · SASRec + EASE", "hybrid", 0, 0.0855),
-    mm("h1_new_hot", "H1 + new-hot slot", "hybrid", 1, 0.0943),
-    mm("sasrec", "SASRec", "collaborative", 2, 0.0833),
-    mm("ease", "EASE", "collaborative", 3, 0.0601),
-    mm("pop_recent_ext", "Popular 30 days", "popularity", 10, 0.0842),
+    mm("h1", "Fusion", "hybrid", 0, 0.0855),
+    mm("sasrec", "SASRec", "collaborative", 1, 0.0833),
+    mm("ease", "EASE", "collaborative", 2, 0.0601),
+    mm("pop_recent_ext", "Popular 30 days", "popularity", 9, 0.0842),
   ],
 };
 

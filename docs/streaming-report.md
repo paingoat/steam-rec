@@ -1,7 +1,7 @@
 # Báo cáo nhánh streaming (Kafka + Spark Structured Streaming)
 
 Đặc tả và dữ liệu: [`streaming-kafka.md`](streaming-kafka.md). Cách chạy: [`streaming/README.md`](../streaming/README.md).
-Dữ liệu hiện hành là serving bundle v4.1: top-20 của 15 hệ (mục 2, chạy lại 14/12). Benchmark (mục 3) và ảnh dashboard đo ngày 10/12/2026 với bộ v3
+Dữ liệu hiện hành là serving bundle v4.1: top-20 của 14 hệ (mục 2, chạy lại 14/12 lúc còn 15 hệ; `h1_new_hot` bỏ ngày 24/12). Benchmark (mục 3) và ảnh dashboard đo ngày 10/12/2026 với bộ v3
 (4 mô hình) trên laptop Windows 11 (Docker Desktop, 12 luồng, 8 GB RAM cho Docker).
 
 ## 1. Kiến trúc
@@ -36,7 +36,7 @@ data/replay/replay_test.parquet ──► producer.py ──► Kafka topic stea
 
 **Exactly-once:** checkpoint của Spark lưu offset Kafka của từng batch. Batch bị chạy lại sau khi crash sẽ ghi đè đúng
 thư mục `batch_id` của nó (mode `overwrite`) thay vì ghi thêm, nên cộng các bảng không bao giờ đếm trùng. Hit-rate
-join luồng với bảng tĩnh `(user_id, model) → mảng top-20` (1.500.000 dòng với bundle 15 hệ, 500.000 với 5 hệ v4.1,
+join luồng với bảng tĩnh `(user_id, model) → mảng top-20` (1.400.000 dòng với bundle 14 hệ, 500.000 với 5 hệ v4.1,
 400.000 với v3; cache trong RAM)
 rồi `array_contains`.
 
@@ -52,7 +52,7 @@ thư mục `data/serving/v4.1/topk/` (15 file, 1.500.000 dòng `(user, model)`),
 | `stream_job --once` | 46 micro-batch, khoảng 45 s xử lý (50.000 review/s; trung vị 80.000 review/s mỗi batch), tổng 1 phút 7 s kể cả khởi động Spark |
 | `check_reference.py` | **exact match** cho cả 15 hệ và mọi tuần; 5 hệ cũ ra đúng số hit của 11/12 |
 
-Hit-rate của 15 hệ: `docs/streaming-kafka.md` mục 4. Re-ranking theo rule của web (`steam.web.events`) không đi qua
+Hit-rate của 14 hệ: `docs/streaming-kafka.md` mục 4. Re-ranking theo rule của web (`steam.web.events`) không đi qua
 topic này nên không ảnh hưởng hit-rate.
 
 ### Lần chạy 11/12/2026 (5 hệ)
@@ -72,14 +72,10 @@ còn khoảng 5 GB RAM trống):
 |---|---|---|---|---|---|
 | SASRec | 153.695 | 25.182 | 0 | 0.1638 | 0.0833 |
 | EASE | 153.695 | 19.507 | 0 | 0.1269 | 0.0601 |
-| **H1** (SASRec + 0,25·EASE, mặc định) | 153.695 | 26.001 | 0 | **0.1692** | 0.0855 |
+| **Fusion** (`h1`, SASRec + 0,25·EASE, mặc định) | 153.695 | 26.001 | 0 | **0.1692** | 0.0855 |
 | pop_recent_ext | 153.695 | 17.903 | 8.253 | 0.1165 | 0.0842 |
-| **H1 + slot game mới** (`h1_new_hot`) | 153.695 | 30.337 | 5.154 | **0.1974** | 0.0943 |
 
-- **Thứ tự offline giữ nguyên khi chạy online:** H1 > SASRec > EASE, và H1 hơn SASRec ở 8/9 tuần.
-- **Slot "game mới đang hot" cao nhất, hơn H1 17%.** 5.154 hit đến từ game lạnh, loại game CF không gợi ý được.
-  Nhưng lợi thế giảm dần qua các tuần (+0,060 → +0,003), vì danh sách đóng băng ngày 01/11. Nếu bật slot này thì danh
-  sách cần làm mới thường xuyên, ví dụ hằng ngày từ chính luồng review.
+- **Thứ tự offline giữ nguyên khi chạy online:** Fusion > SASRec > EASE, và Fusion hơn SASRec ở 8/9 tuần.
 - **Tuần 21/11 (Steam Autumn Sale):** lượng review gấp khoảng 4 lần tuần thường; SASRec tăng (0.184), EASE giảm
   (0.108). Đây là loại thay đổi mà giám sát online bắt được nhưng điểm offline không thấy.
 - Dashboard (render headless bằng `streamlit.testing`) hiện đủ 5 hệ, cột hit game lạnh khớp đáp án.
