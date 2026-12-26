@@ -1,5 +1,5 @@
 // Số liệu chép nguyên từ report của repo (không tự tính lại):
-// - RUN: reports/benchmark_v4.md, tóm tắt reports/v4-tom-tat.md (run 20261207T160150Z-1aed5df-v3full)
+// - RUN: reports/benchmark_v4.md (run 20261207T160150Z-1aed5df-v3full)
 // - bảng model / số liệu: GET /api/models (manifest serving bundle v4.1, scripts/demo/fetch_serving.py)
 // - DATASET: reports/eda.md, reports/eda_time_split.md
 // Khi có run mới thì cập nhật file này cho khớp report.

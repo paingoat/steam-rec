@@ -8,10 +8,10 @@ No Spark and no Colab: artifacts are pulled once from the lake (SILO or local) i
 with pyarrow/numpy.
 
 Two sources of per-user lists:
-- v4.1 (default when present): data/replay/topk_stream.parquet from scripts/demo/fetch_stream.py, the top-20 of the
+- v4.1 (default when present): data/replay/topk_stream.parquet (pre-bundle export), the top-20 of the
   v4.1 systems (h1 = Fusion = SASRec + 0.25*EASE weighted RRF, sasrec, ease, pop_recent_ext) for 100k users,
   frozen at 2022-11-01 (protocol B), over the extended catalog (cold games included). No scores in that file.
-- v2 bundle (scripts/demo/fetch_bundle.py): catalog, CB tag matrix (cold-start by tags), popularity, and the legacy
+- v2 bundle (data/lake/): catalog, CB tag matrix (cold-start by tags), popularity, and the legacy
   als / cb / popularity top-K (loaded only when one of those models is asked for)."""
 
 from __future__ import annotations

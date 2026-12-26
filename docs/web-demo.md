@@ -39,7 +39,7 @@ uv run steam-rec demo --env demo --tags "RPG,Open World" -k 5         # cold-sta
 ```
 
 Web demo (Next.js + FastAPI) nằm ở `web/`; cách chạy xem `web/README.md`. Thiếu `data/serving/v4.1/` thì `open_demo`
-quay về đường cũ (deprecated: `fetch_bundle.py` + `fetch_stream.py`).
+quay về đường cũ (deprecated: bundle v2 trong `data/lake/`).
 
 ## Dùng demo trong web
 

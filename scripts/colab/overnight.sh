@@ -138,7 +138,7 @@ finish() {
   sleep 5; vm_alive && handoff "⚠️ session still listed after stop" || handoff "🏁 all phases done, VM stopped. Report: reports/benchmark_v3.md"
 }
 
-finish_stream() {  # files for HF (scripts/demo/verify_stream.py, publish_stream.py), then stop the VM
+finish_stream() {  # files for HF (scripts/demo/verify_stream.py), then stop the VM
   local A="/content/work/lake/artifacts/$RID/stream" D="data/inbox/stream/$RID"
   mkdir -p "$D"
   for f in topk_stream.parquet catalog.parquet stream_manifest.json; do
@@ -148,7 +148,7 @@ finish_stream() {  # files for HF (scripts/demo/verify_stream.py, publish_stream
   sleep 5; vm_alive && handoff "⚠️ session still listed after stop" || handoff "🏁 stream export done, VM stopped: $D"
 }
 
-finish_stream_v4() {  # v4.1 top-K for the Kafka branch (verify_stream.py, publish_stream.py), then stop the VM
+finish_stream_v4() {  # v4.1 top-K for the Kafka branch (verify_stream.py), then stop the VM
   local A="/content/work/lake/artifacts/$RID/stream_v4" D="data/inbox/stream/$RID-v41"
   mkdir -p "$D"
   for f in topk_stream.parquet catalog.parquet stream_manifest.json; do

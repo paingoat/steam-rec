@@ -19,7 +19,7 @@
 | **Không sửa từ code streaming** | `src/steam_rec/`, `configs/`, `scripts/colab/`, `scripts/demo/` (thiếu API thì đề xuất cho chủ dự án) |
 | Lấy dữ liệu | `uv run --with huggingface_hub python scripts/demo/fetch_serving.py` → `data/serving/v4.1/` + `data/replay/` (~60 MB, kiểm tra SHA-256) |
 | Tiêu chí đúng | Phát lại **toàn bộ** replay thì hit-rate mỗi hệ phải **bằng đúng** số trong mục 4 (`streaming.check_reference`) |
-| Không dùng | `topk/` trong bundle demo v2 (`fetch_bundle.py`, deprecated): hit-rate luôn bằng 0, xem mục 6 |
+| Không dùng | `topk/` trong bundle demo v2 (`data/lake/`, deprecated): hit-rate luôn bằng 0, xem mục 6 |
 | CI | `uv run ruff check` và `uv run pytest -q` |
 
 ## 1. Mục tiêu
@@ -63,8 +63,8 @@ uv run --with huggingface_hub python scripts/demo/fetch_serving.py     # -> data
 ```
 
 Nguồn: HF dataset public `paingoat/steam-rec-demo`, thư mục `serving/v4.1/` (top-K, catalog, manifest) và `replay/`
-(file replay). Bản cũ `fetch_stream.py` (`replay/topk_stream.parquet`, 5 hệ) đã deprecated; định dạng của nó được
-giữ mô tả bên dưới để đối chiếu. Chạy lại là an toàn: script kiểm tra SHA-256
+(file replay). Bản cũ `replay/topk_stream.parquet` (5 hệ) đã deprecated; định dạng của nó được giữ mô tả
+bên dưới để đối chiếu. Chạy lại là an toàn: script kiểm tra SHA-256
 theo manifest và báo lỗi nếu file hỏng.
 
 ### `data/replay/replay_test.parquet`: luồng sự kiện để phát lại
@@ -200,7 +200,7 @@ Tự kiểm tra: `streaming/check_reference.py` đọc kết quả của stream 
 
 ## 6. Vì sao không dùng `topk/` của bundle demo
 
-`scripts/demo/fetch_bundle.py` tải bundle v2 (`data/lake/`). `topk/` trong đó được tính bằng cách che **mọi** game
+`topk/` trong bundle v2 (`data/lake/`) được tính bằng cách che **mọi** game
 user đã review, **kể cả** review trong giai đoạn test. Vì vậy game user review trên luồng không bao giờ có trong
 top-20 của họ. Đã kiểm tra: 0 hit trên 199.229 review tích cực, cho mọi mô hình. Streaming **chỉ** dùng serving
 bundle v4.1 (`data/serving/v4.1/`, chỉ che lịch sử trước 01/11/2022).
@@ -236,15 +236,12 @@ Topic `steam.reviews`, 3 partition, key = `user_id` (dạng chuỗi), value JSON
 - Watermark trên `date` (ví dụ 1 ngày) để aggregate theo cửa sổ dùng được output mode `append`.
 - Phát lại nhanh thì 2 tháng dữ liệu đi qua trong vài phút. Cửa sổ "game hot" nên tính theo event time `date`
   (ví dụ cửa sổ 1 ngày, trượt 1 ngày), không theo giờ máy.
-- Tham khảo: Nhóm 10 IE212 (topic `lca-stream`, replay tập test qua Spark Streaming, đo MAE online và p95), repo
-  `lamnguyentuan/IE212-BigData` (`producer_simulator.py`, `main_stream.py`). Repo đó thiếu checkpoint, mình không lặp
-  lại lỗi này.
 
 ## 9. Nguồn gốc dữ liệu (để viết báo cáo)
 
-- Batch pipeline: `src/steam_rec/` (Spark, chạy trên Colab). Benchmark: `reports/benchmark_v4.md`, nhật ký
-  `docs/runlog-v4.md` (mục "Xuất top-K v4.1 cho streaming"). Bản v3 cũ: `reports/benchmark_v3.md`, `docs/runlog-v3.md`.
+- Batch pipeline: `src/steam_rec/` (Spark, chạy trên Colab). Benchmark: `reports/benchmark_v4.md`.
+  Bản v3 cũ: `reports/benchmark_v3.md`.
 - Top-K do stage `v4-serving` (`run_v4_serving` trong `src/steam_rec/pipelines/serving_v41.py`) dựng lại từ candidate
   protocol B đã lưu, không fit lại; 3 model legacy do `v4-legacy` (`eval_v4_legacy.py`) tạo candidate. Kiểm tra và
-  đáp án do `scripts/demo/verify_serving.py` tạo ra (nhật ký: `docs/runlog-v4.md`, mục "Serving bundle v4.1").
+  đáp án do `scripts/demo/verify_serving.py` tạo ra.
 - Có vấn đề về dữ liệu thì báo chủ dự án, không tự tạo lại top-K.

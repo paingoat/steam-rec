@@ -24,7 +24,7 @@ from pyspark.sql import functions as F
 from pyspark.sql import types as T
 
 # serving bundle v4.1 (scripts/demo/fetch_serving.py): one file per system in topk/, each with a `model` column, so
-# Spark reads the whole directory; older layout (fetch_stream.py): one long file
+# Spark reads the whole directory; older layout: one long file
 SERVING_TOPK = "data/serving/v4.1/topk"
 TOPK = SERVING_TOPK if os.path.isdir(SERVING_TOPK) else "data/replay/topk_stream.parquet"
 OUT = "data/stream"

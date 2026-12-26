@@ -44,9 +44,10 @@ Tất cả percentile là **giá trị chính xác**, không phải xấp xỉ.
 | 5 / 20 | 1.62M | 19,688 | 17.88M | 5.6e-4 | 0.42 GB | 7 |
 | 10 / 20 | 0.54M | 17,916 | 11.02M | 1.1e-3 | 0.14 GB | chưa hội tụ sau 8 vòng (dao động < 0.01%) |
 
-## 5. Hệ quả cho thiết kế (đề xuất cho Gate 2, chi tiết ở `docs/data-contracts.md`)
-1. Cần **lọc k-core**. 92% user có < 3 positive, nên không đánh giá per-user được với các user này. Mặc định đề xuất 3/5.
-2. **Split theo thời gian cho từng user, leave-last-out** trên positive. Mỗi eval user có 1 item ở test và 1 ở validation.
+## 5. Hệ quả cho thiết kế (chi tiết ở `docs/data-contracts.md`)
+1. Cần **lọc k-core**. 76% user có < 3 positive, nên không đánh giá per-user được với các user này. Mặc định đề xuất 3/5.
+2. Đề xuất ban đầu là split leave-last-out cho từng user. Cách này để lọt tương tác tương lai của user khác vào train, nên đã được
+   thay bằng **global temporal split** với hai cutoff chung (xem [`eda_time_split.md`](eda_time_split.md)).
 3. Confidence `1 + log1p(hours)`; review tiêu cực được dùng để mask candidate, không đưa vào ALS.
 4. CB nên ưu tiên trọng số tags hơn description, vì description ngắn và 20% rỗng.
 5. **Tài nguyên:** EDA full chạy local mất khoảng 5 phút, trong khi factor ALS ở cấu hình 3/5 chỉ khoảng 0.85 GB.

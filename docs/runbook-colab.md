@@ -8,14 +8,14 @@ Drive: `/content/drive/MyDrive/Research/steam-rec/<run_id>/`.
 > (ví dụ `colab-as quan sessions`). **Hỏi người dùng chọn profile** trước khi tiêu CU, và giữ nguyên profile cho cả vòng
 > đời session. Mạng local là WiFi có hạn: hỏi trước khi `download` > 100 MB.
 
-| Run | Session | Profile | Máy | Cách chạy | Nhật ký |
+| Run | Session | Profile | Máy | Cách chạy | Kết quả |
 |---|---|---|---|---|---|
 | v1 | `steam-rec-mvp` | — | CPU high-mem | từng stage (mục 1–5) | — |
 | v2 (2026-11-25) | `steam-rec-v2` | `khai` | CPU high-mem | từng stage (mục 1–5) | `reports/benchmark_notes.md` |
-| v3 (2026-12-07/08) | `steam-rec-v3` | `quan` | A100 | `scripts/colab/overnight.sh` (mục 6) | `docs/runlog-v3.md` |
-| v4 / v4.1 (2026-12-08/11) | `steam-rec-v4` | `quan` | A100; CPU cho `v4.stream` | `VER=v4 scripts/colab/overnight.sh` | `docs/runlog-v4.md` |
-| bundle + history, hàng xóm EASE (2026-12-14 tối) | `steam-rec-v4` | `quan` | CPU high-mem, 0,17 CU | `PHASES=v4.serving` (EASE nghịch đảo trên CPU 13 phút, RAM đỉnh 40 GB) | `docs/runlog-v4.md` |
-| serving bundle v4.1 (2026-12-14) | `steam-rec-v4` | `quan` | CPU high-mem, 0,3 CU | `PHASES="v4.dry3 v4.legacy v4.report3 v4.serving"` | `docs/runlog-v4.md` |
+| v3 (2026-12-07/08) | `steam-rec-v3` | `quan` | A100 | `scripts/colab/overnight.sh` (mục 6) | `reports/benchmark_v3.md` |
+| v4 / v4.1 (2026-12-08/11) | `steam-rec-v4` | `quan` | A100; CPU cho `v4.stream` | `VER=v4 scripts/colab/overnight.sh` | `reports/benchmark_v4.md` |
+| bundle + history, hàng xóm EASE (2026-12-14 tối) | `steam-rec-v4` | `quan` | CPU high-mem, 0,17 CU | `PHASES=v4.serving` (EASE nghịch đảo trên CPU 13 phút, RAM đỉnh 40 GB) | `docs/data-contracts.md` (mục serving bundle) |
+| serving bundle v4.1 (2026-12-14) | `steam-rec-v4` | `quan` | CPU high-mem, 0,3 CU | `PHASES="v4.dry3 v4.legacy v4.report3 v4.serving"` | `docs/data-contracts.md` (mục serving bundle) |
 
 Các lệnh ở mục 1–5 dùng biến `S` cho tên session, ví dụ `S=steam-rec-v3`.
 
@@ -110,8 +110,7 @@ Sau `v4.serving`: `scripts/demo/verify_serving.py data/inbox/serving/<run>-v41 -
 - `colab download` một file `.md` có thể trả về notebook JSON; `download_v4_report` tự chuyển lại bằng
   `scripts/colab/md_from_download.py`.
 
-(Cũ) sau `v4.stream`: kiểm tra và phát hành top-20 bằng `scripts/demo/verify_stream.py` → `publish_stream.py` (xem
-`docs/streaming-kafka.md`). Tiến độ và sự cố của từng lần chạy ghi vào `docs/runlog-v*.md`.
+(Cũ) sau `v4.stream`: kiểm tra top-20 bằng `scripts/demo/verify_stream.py` (xem `docs/streaming-kafka.md`).
 
 ## Recovery
 | Triệu chứng | Cách xử lý |

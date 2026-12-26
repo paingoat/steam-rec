@@ -32,7 +32,7 @@ machine yet, so the old workarounds are kept as notes.
 
 | Symptom | Cause | Status |
 |---|---|---|
-| `UnicodeDecodeError: 'charmap' codec can't decode byte ...` on any `steam-rec` / `fetch_bundle.py` command | `load_config` read the yaml configs with the OS code page | **Fixed in v2** (`read_text(encoding="utf-8")` in `common/config.py`, `storage/store.py`). Old workaround: `PYTHONUTF8=1` |
+| `UnicodeDecodeError: 'charmap' codec can't decode byte ...` on any `steam-rec` command | `load_config` read the yaml configs with the OS code page | **Fixed in v2** (`read_text(encoding="utf-8")` in `common/config.py`, `storage/store.py`). Old workaround: `PYTHONUTF8=1` |
 | `no run with a finished 'recommend' stage found in the lake`, although `data/lake/artifacts/<run_id>/` exists | `LocalStore.list` returned keys with `\` on Windows | **Fixed in v2** (`as_posix()`). The backend still has `find_run()` as a fallback. Old workaround: `--run-id <run_id>` |
 | `test_ingest_idempotent` fails with `No module named 'resource'` | Unix-only `resource` module in `common/logging.py` | **Fixed in v2** (returns 0 when missing) |
 | Spark tests error at `setCheckpointDir` | Spark on Windows needs Hadoop `winutils.exe` | Not fixed: run the pipeline tests on Linux, WSL or Colab. The web does not need Spark |

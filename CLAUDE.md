@@ -50,7 +50,7 @@ dữ liệu cuối cùng, cấu hình và demo; Google Colab chỉ là compute t
   `uv run --with huggingface_hub python scripts/demo/fetch_serving.py` → `data/serving/v4.1/` (+ `data/replay/` cho Kafka).
   Bundle có 14 hệ (manifest: nhãn, nhóm, ndcg protocol B, hit-rate tham chiếu), mặc định `h1` = **Fusion** (SASRec + 0.25·EASE; tên cũ H1, ID giữ `h1`);
   top-K từng hệ nạp lười (LRU). Web lấy danh sách model từ `GET /api/models`: **thêm model = export bundle + manifest,
-  không sửa web**. Bundle v2 (`fetch_bundle.py`) và `fetch_stream.py` đã deprecated.
+  không sửa web**.
 - Bundle còn có `history.parquet` (review trước 01/11/2022, có giờ chơi) và `item_neighbors.parquet` (top-50 hàng xóm
   EASE protocol B): nguồn của hàng "Because You Played X" (`/api/because`) và trang lịch sử `/history`.
 - Re-ranking theo rule (không phải inference): event "I just played this" → topic Kafka `steam.web.events` →

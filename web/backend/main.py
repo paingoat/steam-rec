@@ -47,7 +47,7 @@ def find_run(lake: Path) -> str:
     latest_run không thấy run nào (đã sửa trong core, giữ hàm này làm dự phòng). Ưu tiên run full mới nhất."""
     runs = sorted(p.parent.parent.name for p in (lake / "artifacts").glob("*/stages/recommend.json"))
     if not runs:
-        raise SystemExit(f"no run with a finished 'recommend' stage in {lake}; run scripts/demo/fetch_bundle.py")
+        raise SystemExit(f"no run with a finished 'recommend' stage in {lake}; run scripts/demo/fetch_serving.py")
 
     def scale(r: str) -> str | None:
         f = lake / "artifacts" / r / "run.json"

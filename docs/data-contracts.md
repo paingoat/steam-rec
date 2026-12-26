@@ -117,8 +117,8 @@ Artifact dưới `artifacts/<run_id>/v4/`:
 ## Top-20 v4.1 cho streaming và demo (`artifacts/<run_id>/stream_v4/`), cũ: thay bằng serving bundle (mục cuối)
 
 Stage `v4-stream` (`run_v4_stream`) dựng lại top-20 của 4 hệ từ candidate protocol B, không fit lại, và kiểm tra
-ndcg@20 khớp report trước khi ghi. Sau đó `scripts/demo/verify_stream.py` tính đáp án hit-rate, `publish_stream.py`
-đưa lên HF (`replay/`), `scripts/demo/fetch_stream.py` tải về `data/replay/`.
+ndcg@20 khớp report trước khi ghi. Sau đó `scripts/demo/verify_stream.py` tính đáp án hit-rate. Các file này còn
+trên HF ở `replay/` để đối chiếu.
 
 | File | Cột / nội dung |
 |---|---|
