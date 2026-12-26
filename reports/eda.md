@@ -45,7 +45,7 @@ Tất cả percentile là **giá trị chính xác**, không phải xấp xỉ.
 | 10 / 20 | 0.54M | 17,916 | 11.02M | 1.1e-3 | 0.14 GB | chưa hội tụ sau 8 vòng (dao động < 0.01%) |
 
 ## 5. Hệ quả cho thiết kế (đề xuất cho Gate 2, chi tiết ở `docs/data-contracts.md`)
-1. Cần **lọc k-core**. 92% user có < 3 positive, nên không đánh giá per-user được với các user này. Mặc định đề xuất 3/5.
+1. Cần **lọc k-core**. 76% user có < 3 positive, nên không đánh giá per-user được với các user này. Mặc định đề xuất 3/5.
 2. **Split theo thời gian cho từng user, leave-last-out** trên positive. Mỗi eval user có 1 item ở test và 1 ở validation.
 3. Confidence `1 + log1p(hours)`; review tiêu cực được dùng để mask candidate, không đưa vào ALS.
 4. CB nên ưu tiên trọng số tags hơn description, vì description ngắn và 20% rỗng.
