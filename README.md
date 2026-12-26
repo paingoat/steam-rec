@@ -140,7 +140,16 @@ giây. Chi tiết: [`streaming/README.md`](streaming/README.md) và [`docs/strea
 
 ## Pipeline
 
-Cần Docker và Java 17. Nếu Kaggle yêu cầu đăng nhập, đặt khoá API ở `~/.kaggle/kaggle.json`.
+Chạy trọn pipeline trên dữ liệu tổng hợp, dưới một phút, chỉ cần Java 17:
+
+```bash
+export STEAM_REC_DRIVER_MEMORY=1g
+uv run steam-rec fixture
+uv run steam-rec ingest --env demo --raw-dir data/fixture/raw
+uv run steam-rec run all --env demo --scale fixture --run-id fixture-demo
+```
+
+Với dữ liệu thật cần thêm Docker. Nếu Kaggle yêu cầu đăng nhập, đặt khoá API ở `~/.kaggle/kaggle.json`.
 
 ```bash
 scripts/infra/up.sh                       # object store SILO, tự sinh mật khẩu ở lần chạy đầu
@@ -180,6 +189,7 @@ uv run pytest
 
 ## Tài liệu
 
+- [Bối cảnh và hướng dẫn kiểm tra](CLAUDE.md): cài đặt theo từng mức, kết quả mong đợi, cách đọc số liệu, hạn chế
 - [Data contracts](docs/data-contracts.md): schema các layer, quy tắc chia dữ liệu, định nghĩa metric và serving bundle
 - [Hạ tầng](docs/infra.md): Spark, Airflow, SILO và web bằng Docker
 - [Streaming](docs/streaming-kafka.md): đặc tả luồng sự kiện và hit-rate tham chiếu của 14 hệ

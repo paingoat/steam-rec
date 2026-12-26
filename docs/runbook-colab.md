@@ -1,12 +1,13 @@
 # Runbook — Colab CLI
 
-Áp dụng `CLAUDE.md` (quy tắc vận hành Colab) và skill `.claude/skills/colab-operator/`.
+Cách nhóm chạy pipeline đầy đủ bằng [google-colab-cli](https://github.com/googlecolab/google-colab-cli). Job chạy foreground trong kernel và
+luôn đặt `--timeout`, vì VM bị thu hồi khi kernel rảnh; mỗi phase lưu kết quả lên Drive để chạy tiếp được.
 Drive: `/content/drive/MyDrive/Research/steam-rec/<run_id>/`.
 👤 = bước người dùng phải tự làm.
 
 > **Nhiều tài khoản:** mọi lệnh `colab …` dưới đây chạy qua wrapper `colab-as <profile> …`
-> (ví dụ `colab-as quan sessions`). **Hỏi người dùng chọn profile** trước khi tiêu CU, và giữ nguyên profile cho cả vòng
-> đời session. Mạng local là WiFi có hạn: hỏi trước khi `download` > 100 MB.
+> (ví dụ `colab-as quan sessions`). `colab-as` là wrapper riêng của nhóm, mỗi profile là một tài
+> khoản Colab. Giữ nguyên profile cho cả vòng đời session. Chỉ có một tài khoản thì dùng thẳng `colab`.
 
 | Run | Session | Profile | Máy | Cách chạy | Kết quả |
 |---|---|---|---|---|---|
@@ -34,7 +35,7 @@ colab new -s $S --high-mem          # CPU high-RAM (đã duyệt: gói Pro)
 
 ## 2. Đồng bộ code (snapshot theo commit, không cần GitHub/PAT)
 ```bash
-git archive --format=tar.gz HEAD > /tmp/claude-.../src.tgz   # chỉ đóng gói code đã commit
+git archive --format=tar.gz HEAD > src.tgz   # chỉ đóng gói code đã commit
 git rev-parse HEAD > src.sha
 colab upload -s $S src.tgz /content/src.tgz
 colab upload -s $S src.sha /content/src.sha
@@ -60,8 +61,7 @@ colab exec -s $S --timeout 5400 --env STAGES=silver,gold --env SCALE=full --env 
 colab exec -s $S --timeout 5400 --env STAGES=train      --env SCALE=full --env RUN_ID=$RID -f scripts/colab/run_stage.py
 colab exec -s $S --timeout 3600 --env STAGES=evaluate,recommend,export --env SCALE=full --env RUN_ID=$RID -f scripts/colab/run_stage.py
 ```
-- Phía local, Bash tool dùng `run_in_background: true`, vì giới hạn 10 phút chỉ áp cho tool local.
-  Job trên VM vẫn chạy foreground trong kernel. **Không dùng `nohup` hay `&` trên VM.**
+- Job trên VM chạy foreground trong kernel. **Không dùng `nohup` hay `&` trên VM.**
 - Sau mỗi stage: lake (silver, gold, artifacts của `RID`) được mirror lên Drive.
   Stage đã xong có marker `artifacts/<RID>/stages/<stage>.json`, chạy lại sẽ tự bỏ qua.
 - Theo dõi: stdout, `colab status -s $S`, `colab log -s $S -n 20`.
@@ -99,9 +99,9 @@ VER=v4 COLAB_GPU=cpu COLAB_HIGHMEM=1 V4_CU_CAP=2 PHASES="v4.dry3 v4.legacy v4.re
 |---|---|---|
 | 0 | xong hết, VM đã dừng | lấy kết quả (report, bundle) |
 | 3 | `NEED_DRIVE_AUTH` | 👤 mở URL trong `.local/HANDOFF.md`, rồi `scripts/colab/drivemount.sh enter`, chạy lại |
-| 4 | `NEED_AGENT`: một phase lỗi | đọc log trong `.local/logs/`, sửa, chạy lại |
+| 4 | `NEED_FIX`: một phase lỗi | đọc log trong `.local/logs/`, sửa, chạy lại |
 | 5 | không có VM (A100 hết máy, 503) | chạy lại sau |
-| 6 | vượt trần CU | VM đã dừng; hỏi người dùng trước khi nâng trần |
+| 6 | vượt trần CU | VM đã dừng; cân nhắc trước khi nâng trần |
 
 Sau `v4.serving`: `scripts/demo/verify_serving.py data/inbox/serving/<run>-v41 --expect <manifest cũ>` →
 `publish_serving.py` (HF `serving/v4.1/`) → `fetch_serving.py` để kiểm tra lại. Lưu ý:

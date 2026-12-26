@@ -32,7 +32,7 @@ cfg = load_config("colab", SCALE)
 LAKE = Path(cfg.storage.local_root)
 DRIVE = Path(cfg.storage.checkpoint_root)
 if not Path("/content/drive/MyDrive").is_dir():
-    raise SystemExit("Drive not mounted (/content/drive/MyDrive). Ask the user to run: colab-as <profile> drivemount -s <session>")
+    raise SystemExit("Drive not mounted (/content/drive/MyDrive). Run: colab-as <profile> drivemount -s <session>")
 DRIVE.mkdir(parents=True, exist_ok=True)  # a fresh account has no Research/steam-rec folder yet
 
 # size Spark to the VM (≈70% RAM for the driver in local[*] mode)

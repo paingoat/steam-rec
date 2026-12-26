@@ -4,8 +4,8 @@
 #   scripts/colab/overnight.sh            run everything that is left
 #   PHASES="train gpu.ease" scripts/colab/overnight.sh   run only these phases
 # Exit codes: 0 all done (VM stopped) | 3 NEED_DRIVE_AUTH (open the URL in .local/HANDOFF.md, then
-#   scripts/colab/drivemount.sh enter, re-run) | 4 NEED_AGENT (phase failed: see log) | 5 no VM | 6 CU cap reached
-# Colab rules (CLAUDE.md): foreground exec only, explicit --timeout, `< /dev/null`, one session name, stop at the end.
+#   scripts/colab/drivemount.sh enter, re-run) | 4 NEED_FIX (phase failed: see log) | 5 no VM | 6 CU cap reached
+# Colab rules: foreground exec only, explicit --timeout, `< /dev/null`, one session name, stop at the end.
 set -uo pipefail
 REPO="$(git rev-parse --show-toplevel)"; cd "$REPO"; . ./.colab.conf
 export VER=${VER:-v3}; ST=.local/$VER; mkdir -p "$ST/done" .local/logs
@@ -52,7 +52,7 @@ ensure_vm() {
   handoff "no $COLAB_GPU after ${VM_ROUNDS:-20} rounds: not running tonight"; exit 5
 }
 
-bootstrap() {  # idempotent per commit: re-uploads code when HEAD changed (agent fixes during the night)
+bootstrap() {  # idempotent per commit: re-uploads code when HEAD changed (fixes during a run)
   local sha; sha=$(git log -1 --format=%H -- src scripts configs tests requirements-colab.txt requirements-colab-gpu.txt pyproject.toml)  # docs-only commits do not restart the kernel
   [[ -f $ST/vm_sha && $(cat "$ST/vm_sha") == "$sha" ]] && return 0
   if [[ -f $ST/vm_sha ]]; then  # new code on a live VM: imported modules are cached in the kernel -> restart it
@@ -97,7 +97,7 @@ run_phase() {
   local envs=(--env "PHASE=$name"); for kv in "$@"; do envs+=(--env "$kv"); done
   local lg=".local/logs/${VER}_${name}.log" fails=0 round=0
   while (( round < rounds )); do
-    prepare || { fails=$((fails+1)); (( fails > 4 )) && { handoff "NEED_AGENT: cannot prepare VM for $name"; exit 4; }; sleep 60; continue; }
+    prepare || { fails=$((fails+1)); (( fails > 4 )) && { handoff "NEED_FIX: cannot prepare VM for $name"; exit 4; }; sleep 60; continue; }
     round=$((round+1)); log "▶ $name round $round/$rounds (timeout ${to}s)"
     echo "=== $(date '+%F %T') round $round" >> "$lg"
     c exec -s "$COLAB_SESS" --timeout "$to" "${envs[@]}" -f scripts/colab/run_stage.py < /dev/null >> "$lg" 2>&1
@@ -116,15 +116,15 @@ run_phase() {
         if cur_round "$lg" | grep -q '"status": "failed", "error"' && ! cur_round "$lg" | grep -q Traceback; then
           touch "$ST/done/$name"; handoff "⚠️ $name finished with model failures (see v3/failed/ on the VM, log $lg)"; return 0
         fi
-        handoff "NEED_AGENT: $name failed — $(grep -E 'Error|error' "$lg" | tail -1 | cut -c1-300)"; exit 4 ;;
+        handoff "NEED_FIX: $name failed — $(grep -E 'Error|error' "$lg" | tail -1 | cut -c1-300)"; exit 4 ;;
       *)
         fails=$((fails+1)); round=$((round-1))
         log "$name: state=$st rc=$rc vm_alive=$(vm_alive && echo y || echo n) (fail $fails)"
-        (( fails > 4 )) && { handoff "NEED_AGENT: $name keeps failing before start (state=$st)"; exit 4; }
+        (( fails > 4 )) && { handoff "NEED_FIX: $name keeps failing before start (state=$st)"; exit 4; }
         sleep $(( 30 * fails * fails )) ;;
     esac
   done
-  handoff "NEED_AGENT: $name still incomplete after $rounds rounds"; exit 4
+  handoff "NEED_FIX: $name still incomplete after $rounds rounds"; exit 4
 }
 
 finish() {
@@ -190,7 +190,7 @@ finish_v4() {  # report + metrics + validation hybrids, then stop the VM
 }
 
 # trap: a run that ends on an error must not leave the VM burning CU. Kept: exit 0 (finish stops it), 3
-# (NEED_DRIVE_AUTH: the mount continues on this VM), and 4 when KEEP_VM_ON_FAIL=1 (an agent is watching and fixes
+# (NEED_DRIVE_AUTH: the mount continues on this VM), and 4 when KEEP_VM_ON_FAIL=1 (someone is watching and fixes
 # the code on the live VM; it must stop the VM itself).
 on_exit() {
   local rc=$?
