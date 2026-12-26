@@ -1,334 +1,188 @@
-# steam-rec
+# SteamRec
 
-**Hệ thống gợi ý game Steam theo lô (batch), có kiểm chứng online.** Spark ELT chạy trên lake Bronze → Silver → Gold.
-Các model collaborative filtering (SASRec, EASE) được huấn luyện trên GPU rồi trộn thành hệ hybrid **Fusion**. Đánh giá dùng
-một global temporal split không rò rỉ, với ba view warm / full / cold. Top-20 tính sẵn được phục vụ qua demo offline,
-web app Next.js + FastAPI, và được kiểm lại bằng cách phát lại review qua Kafka + Spark Structured Streaming.
+[![CI](https://github.com/paingoat/steam-rec/actions/workflows/ci.yml/badge.svg)](https://github.com/paingoat/steam-rec/actions/workflows/ci.yml)
+![Python 3.13](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)
+![PySpark 4.0.5](https://img.shields.io/badge/pyspark-4.0.5-E25A1C?logo=apachespark&logoColor=white)
+![Next.js 16](https://img.shields.io/badge/next.js-16-000000?logo=nextdotjs&logoColor=white)
 
-![Python](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)
-![PySpark](https://img.shields.io/badge/PySpark-4.0.5-E25A1C?logo=apachespark&logoColor=white)
-![PyTorch](https://img.shields.io/badge/models-PyTorch%20(GPU)-EE4C2C?logo=pytorch&logoColor=white)
-![Kafka](https://img.shields.io/badge/streaming-Kafka%20KRaft-231F20?logo=apachekafka&logoColor=white)
-![uv](https://img.shields.io/badge/deps-uv-DE5FE9)
-![Tests](https://img.shields.io/badge/tests-pytest-0A9EDC?logo=pytest&logoColor=white)
-![Demo data](https://img.shields.io/badge/demo%20data-HF%20Hub-FFD21E?logo=huggingface&logoColor=black)
+SteamRec là hệ thống gợi ý game trên Steam, xây dựng trên 41.2 triệu review. Dữ liệu thô được xử lý bằng Spark, dùng để
+huấn luyện và so sánh 14 hệ gợi ý, rồi phục vụ qua một trang web mô phỏng cửa hàng Steam. Chất lượng gợi ý được kiểm
+chứng lại bằng cách phát lại hai tháng review qua Kafka.
 
-| | |
-|---|---|
-| **Dữ liệu** | Kaggle *Game Recommendations on Steam* v28: 41.2M review, 14.3M user, 50.9k game (10/2010 → 12/2022) |
-| **Hệ mặc định (v4.1)** | **Fusion** (ID `h1`): weighted RRF của SASRec (1.0) và EASE (0.25) |
-| **Model đã thử** | SASRec, EASE, Two-Tower (GPU, Colab A100) · iALS · Spark ALS, popularity, CB TF-IDF · CB MiniLM · popularity 30 ngày |
-| **Kết quả offline** | Fusion test ndcg@20 **warm 0.1004 / full 0.0855** (100k user, protocol B), hơn SASRec +0.0022 full [CI 95% +0.0017; +0.0028], gấp khoảng 1.7 lần Spark ALS (warm 0.0581) |
-| **Kết quả online** | Phát lại 2 tháng test qua Kafka: hit-rate Fusion **0.1692** > SASRec 0.1638 > EASE 0.1269 |
-| **Quy mô** | 21.4M tương tác train × 3.0M user × 30.7k game; Spark ELT ≈ 30 phút trên một VM 8 vCPU; v3 + v4 tốn 22.2 + 19.8 CU Colab |
-| **Phục vụ** | Serving bundle v4.1: top-20 tính sẵn của 14 hệ (100k user, chụp ngày 01/11/2022, chọn hệ trên web), cold-start theo tag/genre, fallback popularity, "Because You Played X" (hàng xóm EASE), lịch sử chơi, re-rank theo rule từ event Kafka; không cần Spark hay GPU khi phục vụ |
+![Trang gợi ý của người dùng 1330009](docs/img/web-discover.jpg)
 
----
+## Thông tin đồ án
 
-## Mục lục
-- [Kiến trúc](#kiến-trúc)
-- [Kết quả](#kết-quả)
-- [Phương pháp đánh giá](#phương-pháp-đánh-giá)
-- [Bắt đầu nhanh: demo trong 4 lệnh](#bắt-đầu-nhanh-demo-trong-4-lệnh)
-- [Web app](#web-app)
-- [Streaming (Kafka)](#streaming-kafka)
-- [Chạy pipeline](#chạy-pipeline)
-- [Cấu trúc repo](#cấu-trúc-repo)
-- [Kiểm thử và chất lượng code](#kiểm-thử-và-chất-lượng-code)
-- [Nguyên tắc kỹ thuật](#nguyên-tắc-kỹ-thuật)
-- [Lộ trình](#lộ-trình)
-- [Nguồn dữ liệu và miễn trừ](#nguồn-dữ-liệu-và-miễn-trừ)
+**SteamRec: Hệ thống đề xuất trò chơi trên nền tảng Steam ứng dụng công nghệ xử lý dữ liệu lớn**
+
+Đồ án môn Công nghệ dữ liệu lớn, lớp IE212.R12, Trường Đại học Công nghệ Thông tin, ĐHQG TP.HCM.
+Giảng viên: TS. Hà Minh Tân. Nhóm 11:
+
+| MSSV | Họ tên | Phần việc chính |
+|---|---|---|
+| 23521259 | Nguyễn Anh Quân | Batch processing và huấn luyện mô hình: data lake, pipeline Spark, Airflow, giao thức đánh giá, iALS, EASE, SASRec, Two-Tower, Fusion |
+| 23520300 | Trần Hải Đông | Streaming processing và web: Kafka, Structured Streaming, dashboard, serving, FastAPI, Next.js, các baseline Popularity, Spark ALS, content-based |
 
 ## Kiến trúc
 
-```mermaid
-flowchart LR
-    K[Kaggle v28<br/>CSV / JSON] --> B[Bronze<br/>bất biến + manifest SHA-256]
-    M[HF FronkonGames<br/>+ tag SteamSpy] --> B
-    B --> S[Silver<br/>làm sạch · dedup · data quality check]
-    S --> G[Gold<br/>global temporal split · k-core trên train · id map]
-    G --> T[Train<br/>Spark: popularity · ALS · CB<br/>GPU: SASRec · EASE · Two-Tower]
-    T --> E[Evaluate v4<br/>warm / full / cold · paired bootstrap]
-    E --> H[Fusion<br/>weighted RRF]
-    H --> X[Serving bundle v4.1<br/>top-20 của 14 hệ + catalog mở rộng]
-    X --> HF[(HF Hub<br/>dataset public)]
-    HF --> D[Demo / Web app<br/>pyarrow + numpy]
-    HF --> P[Kafka replay<br/>review giai đoạn test]
-    P --> SS[Spark Structured Streaming<br/>game hot · hit-rate · latency]
-```
+![Kiến trúc tổng thể của SteamRec](docs/img/architecture.png)
 
-- **Lưu trữ.** Lake nằm trên object store tương thích S3 ([PGSTY SILO](infra/compose.yaml), chạy Docker local) hoặc
-  trên filesystem thường (`--env demo`). Mọi bảng Silver/Gold và artifact đều gắn với một `run_id`
-  (`<timestamp UTC>-<git sha>-<hash config>`). Mỗi stage ghi marker `_SUCCESS`, nên chạy lại sẽ tiếp tục từ chỗ dừng.
-- **Tính toán.** Spark `local[*]` trên VM Google Colab CPU high-mem cho ELT và các model Spark. Các model GPU (SASRec,
-  EASE, Two-Tower) và bước đánh giá v4 chạy trên Colab A100. Mỗi phase checkpoint lên Drive (xem
-  [`docs/runbook-colab.md`](docs/runbook-colab.md)).
-- **Phục vụ.** `steam_rec.serving.demo.Demo` đọc top-20 của v4.1 (`data/replay/`), catalog, ma trận CB tag và
-  popularity bằng pyarrow/numpy. Mỗi lần tra mất khoảng 2 ms, chạy hoàn toàn offline.
-- **Streaming.** Kafka (KRaft) phát lại review giai đoạn test như event thời gian thực. Spark Structured Streaming đếm
-  game hot, tính hit-rate theo hệ và theo tuần, đo throughput và latency (xem [Streaming](#streaming-kafka)).
+- **Batch.** Dữ liệu đi qua ba layer Bronze, Silver, Gold trên object store tương thích S3. Các mô hình Spark chạy cùng
+  cụm với bước ELT, các mô hình cần GPU chạy trên Google Colab.
+- **Serving.** Kết quả của phần batch là một serving bundle chứa top-20 tính sẵn của 14 hệ cho 100 nghìn người dùng. Web
+  chỉ đọc bundle nên không cần Spark hay GPU.
+- **Streaming.** Kafka phát lại review của giai đoạn test, Spark Structured Streaming đối chiếu từng review với cùng
+  bundle đó để tính hit-rate, game đang hot, throughput và latency.
+
+## Dữ liệu
+
+Nguồn chính là bộ [Game Recommendations on Steam](https://www.kaggle.com/datasets/antonkozyriev/game-recommendations-on-steam)
+trên Kaggle, phiên bản 28: 41,154,794 review của 13.8 triệu người dùng cho 37,610 game, từ 10/2010 đến 12/2022.
+Mô tả, genre và tag còn thiếu được bổ sung từ [Steam Games Dataset](https://huggingface.co/datasets/FronkonGames/steam-games-dataset)
+và [SteamSpy](https://steamspy.com).
+
+Dữ liệu được chia theo hai cutoff chung cho mọi người dùng, để mô hình không nhìn thấy tương tác tương lai:
+
+| Train | Val | Test |
+|---|---|---|
+| trước 01/09/2022 | 01/09 đến 31/10/2022 | 01/11 đến 31/12/2022 |
+
+Sau khi lọc k-core, tập train còn 21.4 triệu tương tác tích cực của 3.0 triệu người dùng trên 30,715 game. Phân tích dữ
+liệu và cách chọn cutoff nằm ở [`reports/eda.md`](reports/eda.md) và [`reports/eda_time_split.md`](reports/eda_time_split.md).
 
 ## Kết quả
 
-### Các hệ chính (v4.1)
+Hệ mặc định là **Fusion**, kết hợp danh sách của SASRec và EASE bằng weighted reciprocal rank fusion với trọng số 1.0 và
+0.25. Bảng dưới là kết quả trên tập test, sau khi các mô hình được học lại trên train và val:
 
-Run `20261207T160150Z-1aed5df-v3full`. Test (11–12/2022), protocol B (refit trên train + val), chạy **một lần** sau
-khi đã chọn cấu hình trên validation. Chỉ số là ndcg@20 theo view; Δ là paired bootstrap 1000 lần theo user, so với
-SASRec. Hit-rate online lấy từ lần phát lại Kafka (153,695 review tích cực của 100k user).
+| Hệ | NDCG@20 warm | NDCG@20 full | NDCG@20 cold | Recall@20 full | Hit-rate khi replay |
+|---|---:|---:|---:|---:|---:|
+| **Fusion** | **0.1004** | **0.0855** | 0 | **0.1884** | **0.1692** |
+| SASRec | 0.0978 | 0.0833 | 0 | 0.1853 | 0.1638 |
+| EASE | 0.0703 | 0.0601 | 0 | 0.1341 | 0.1269 |
+| Two-Tower | 0.0662 | 0.0574 | 0.0061 | 0.1262 | 0.1176 |
+| iALS | 0.0594 | 0.0508 | 0 | 0.1123 | 0.1055 |
+| Spark ALS | 0.0583 | 0.0498 | 0 | 0.1115 | 0.1040 |
+| Popularity 30 ngày, catalog mở rộng | 0.0331 | 0.0842 | **0.3471** | 0.1448 | 0.1165 |
+| CB TF-IDF | 0.0205 | 0.0174 | 0 | 0.0390 | 0.0365 |
 
-| Hệ | warm | full | cold | full recall@20 | Δ full so với SASRec [CI 95%] | hit-rate online |
-|---|---:|---:|---:|---:|---|---:|
-| SASRec | 0.0978 | 0.0833 | 0.0000 | 0.1853 | — | 0.1638 |
-| **Fusion** (`h1`) | **0.1004** | **0.0855** | 0.0000 | **0.1884** | **+0.0022 [+0.0017, +0.0028]** | **0.1692** |
-| EASE | 0.0703 | 0.0601 | 0.0000 | 0.1341 | -0.0232 [-0.0243, -0.0221] | 0.1269 |
-| Popularity 30 ngày, có game mới (`pop_recent_ext`) | 0.0331 | 0.0842 | **0.3471** | 0.1448 | +0.0009 [-0.0010, +0.0027] | 0.1165 |
-| Two-Tower (content cho game lạnh) | 0.0662 | 0.0574 | 0.0061 | 0.1262 | -0.0259 [-0.0269, -0.0248] | — |
-| CB MiniLM kNN (`cb_emb_ext`) | 0.0122 | 0.0123 | 0.0111 | 0.0286 | -0.0710 [-0.0722, -0.0698] | — |
+View warm chỉ chấm game đã có trong tập train, cold chỉ chấm game chưa có, full chấm tất cả. View warm và full mỗi view
+gồm 100 nghìn người dùng, cold gồm 86,345. Hit-rate tính trên 153,695 review tích cực được phát lại qua Kafka.
 
-Kết luận chính ([`reports/v4-tom-tat.md`](reports/v4-tom-tat.md)):
+- Fusion hơn SASRec 0.0022 NDCG@20 trên view full, khoảng tin cậy 95% là [0.0017, 0.0028]. Trọng số được chọn trên val;
+  trong 185 cấu hình đã thử, không cấu hình nào hơn Fusion quá 0.00001, nên nhóm giữ Fusion vì đơn giản hơn.
+- Khi tính cả game mới, điểm của các mô hình collaborative filtering giảm khoảng 15%. Fusion hiện chưa gợi ý được cold
+  item, đây là hạn chế lớn nhất của hệ thống.
+- Popularity 30 ngày gần bằng Fusion trên view full nhờ game mới phát hành, nhưng danh sách này cũ đi nhanh: hit-rate mất
+  khoảng một nửa sau năm tuần, trong khi Fusion gần như không giảm.
 
-1. **Đưa game lạnh vào đánh giá thì mọi model CF giảm khoảng 15%** (SASRec: 0.0978 warm → 0.0833 full). 16% target
-   test là game mới phát hành, và CF không gợi ý được game chưa có trong index.
-2. **Model content không giải được bài toán game lạnh.** Năm model content (TF-IDF, MiniLM kNN, ba biến thể Two-Tower)
-   đạt tối đa cold 0.012. Trong khi đó, chỉ đếm "game mới đang hot" đã đạt cold 0.347.
-3. **Fusion là hệ warm tốt nhất.** Fusion hơn SASRec một chút nhưng có ý nghĩa thống kê ở mọi view. Bước chọn trên val
-   (185 cấu hình) cho Fusion, và các biến thể mới chỉ hoà với Fusion (cùng val full 0.1010).
-   Hệ mặc định là Fusion.
+Kết quả đầy đủ của mọi hệ, kèm khoảng tin cậy: [`reports/benchmark_v4.md`](reports/benchmark_v4.md). Trong code
+và bundle, Fusion có ID là `h1`; bảng benchmark ghi hệ này là `H1`.
 
-"Fusion" là tên mới của hệ ghi là **H1** trong report và nhật ký cũ; ID trong code, bundle và URL vẫn là `h1`. Hệ thử
-nghiệm `h1_new_hot` đã bỏ khỏi bundle, web và Kafka ngày 24/12/2026; số liệu của nó còn trong report benchmark.
+## Chạy thử
 
-Bảng đầy đủ (protocol A/B, cold-new/cold-tail, coverage, mọi hybrid):
-[`reports/benchmark_v4.md`](reports/benchmark_v4.md). Nhật ký chạy: [`docs/runlog-v4.md`](docs/runlog-v4.md).
-
-### Lịch sử các bản
-
-| Bản | Nội dung | Kết quả chính (test) | Report |
-|---|---|---|---|
-| v2 | Spark: popularity, ALS, CB TF-IDF; global temporal split | ALS recall@20 0.1243, ndcg@20 0.0552 | [`benchmark.md`](reports/benchmark.md), [`benchmark_notes.md`](reports/benchmark_notes.md) |
-| v3 | Thêm SASRec, EASE, iALS, Two-Tower, CB embedding (GPU); protocol A/B | SASRec ndcg@20 0.0980 so với ALS 0.0581 (protocol B) | [`benchmark_v3.md`](reports/benchmark_v3.md), [`runlog-v3.md`](docs/runlog-v3.md) |
-| v4 / v4.1 | View warm/full/cold, CI 95%, hybrid, game lạnh | Fusion là hệ mặc định | [`benchmark_v4.md`](reports/benchmark_v4.md), [`v4-tom-tat.md`](reports/v4-tom-tat.md) |
-| stream | Kafka replay top-20 của 14 hệ (serving bundle v4.1) | hit-rate khớp tuyệt đối đáp án cho cả 14 hệ | [`streaming-kafka.md`](docs/streaming-kafka.md), [`streaming-report.md`](docs/streaming-report.md) |
-
-Kết quả v1 (leave-last-out theo từng user) **không so sánh trực tiếp** được với các bản trên.
-
-## Phương pháp đánh giá
-
-Số liệu offline phải phản ánh đúng những gì model gặp khi triển khai thật.
-
-- **Global temporal split.** Mọi user dùng chung cutoff: train `< 2022-09-01` ≤ validation `< 2022-11-01` ≤ test
-  (hết 2022-12-31). Leave-last-out theo từng user đã bị bỏ, vì nó làm rò rỉ tương tác tương lai của *user khác* vào
-  train. Cutoff được chọn qua một EDA riêng ([`reports/eda_time_split.md`](reports/eda_time_split.md)): validation rơi
-  vào giai đoạn lưu lượng bình thường, test bao trọn đợt Autumn Sale và Winter Sale.
-- **k-core 3/5 chỉ trên cửa sổ train**, nên các giai đoạn giữ lại để đánh giá không ảnh hưởng tới tập user/game huấn luyện.
-- **Protocol A và B.** A: fit trên train, chấm val và test. B: refit cấu hình đã chọn trên train + val rồi chấm test,
-  giống cách deploy thật. Bảng chính dùng B.
-- **Ba view.** *warm*: 100k user đánh giá, target nằm trong index CF. *full*: 100k user, mọi target. *cold*: 86,345 user,
-  chỉ target là game ngoài index (item lạnh = game có trong catalog trước cutoff nhưng nằm ngoài item lõi). Từ v4, item
-  lạnh được tính trong view full/cold, không bị bỏ ra như ở v2.
-- **Metric nhiều target.** Target của mỗi user là toàn bộ review tích cực của họ trong cửa sổ. Recall@K = số hit /
-  min(K, |target|); NDCG dùng thứ hạng lý tưởng của min(K, |target|) item.
-- **Mask lịch sử.** Ứng viên gợi ý loại bỏ mọi game user đã review trước cutoff của cửa sổ.
-- **Khoảng tin cậy.** Poisson bootstrap 1000 lần theo user; Δ giữa hai hệ là paired bootstrap trên cùng các lần lấy mẫu.
-- **Test một lần.** Hyperparameter và hybrid được chọn trên validation; test chỉ chạy một lần. Các biến thể thiết kế
-  sau khi đã thấy kết quả test v4.0 (H5, H6, β > 1) được ghi rõ trong report, và bước chọn vẫn chỉ dùng val.
-
-Data quality check (mức fail hoặc warn) chạy ở Silver: schema, trùng lặp, toàn vẹn khóa ngoại (`app_id`, `user_id`),
-độ phủ metadata theo game và theo tương tác tích cực. Sau khi bổ sung metadata, 99.8% tương tác tích cực nằm trên game
-có tag (dữ liệu v28 gốc chỉ có 48.8%). Data contract xem ở [`docs/data-contracts.md`](docs/data-contracts.md).
-
-## Bắt đầu nhanh: demo trong 4 lệnh
-
-Cần [uv](https://docs.astral.sh/uv/) và Python 3.13. Không cần Spark, Docker, GPU, tài khoản cloud hay token.
+Cần [uv](https://docs.astral.sh/uv/) và kết nối mạng để tải khoảng 75 MB dữ liệu từ
+[Hugging Face](https://huggingface.co/datasets/paingoat/steam-rec-demo). Không cần tài khoản, Docker, Spark hay GPU.
 
 ```bash
 uv sync
-uv run --with huggingface_hub python scripts/demo/fetch_serving.py  # ~60 MB -> data/serving/v4.1 (+ data/replay cho Kafka)
-uv run steam-rec demo --env demo --user-id 671                       # Fusion (mặc định)
-```
-
-```bash
-uv run steam-rec demo --env demo --user-id 671 --model sasrec -k 20       # bất kỳ hệ nào trong manifest (14 hệ)
-uv run steam-rec demo --env demo --user-id 671 --model als_spark           # baseline Spark ALS (legacy, protocol B)
-uv run steam-rec demo --env demo --tags "RPG,Open World"                  # cold-start theo tag (dùng được cả genre như g_rpg)
-uv run steam-rec demo --env demo --user-id 1 --exclude 440,570            # user lạ: popularity, bỏ các game đã review
-```
-
-Script kiểm tra SHA-256. Bundle có 14 hệ (Fusion, SASRec, EASE, iALS, Two-Tower, các model content,
-popularity, và 3 baseline Spark v2 chạy lại theo protocol B), cùng một ảnh chụp ngày 01/11/2022, không có score.
-Game nằm ngoài index CF (game mới ra) được đánh dấu `[new]`. API thư viện (`ServingDemo.for_user`, `for_new_user`)
-và định dạng output được mô tả trong [`docs/web-demo.md`](docs/web-demo.md).
-
-## Web app
-
-Giao diện kiểu cửa hàng Steam, dùng chung `ServingDemo` (serving bundle v4.1):
-- Discovery Feed hiện top-20 cá nhân, dropdown chọn 1 trong 14 hệ lấy từ manifest (mặc định Fusion; thêm model chỉ cần
-  export bundle), và badge cho game mới ngoài index CF.
-- Trang game kèm game tương tự (cả game mới) và nút "I just played this": event đi qua Kafka `steam.web.events`, feed
-  bỏ game vừa chơi và đẩy game cùng thể loại lên (re-rank theo rule, không phải inference).
-- Hai hàng "Because You Played X" kiểu Steam dưới top-20 (X = game chơi nhiều nhất và game review tích cực gần nhất,
-  gợi ý = hàng xóm EASE của X), và trang lịch sử chơi mở từ menu tài khoản ở góc trên bên phải.
-- Duyệt theo tag và genre, tìm game theo tên.
-- Trang About trình bày benchmark của 14 hệ và hit-rate online, đọc từ manifest.
-
-```bash
-# sau phần Bắt đầu nhanh (data/serving/v4.1 đã có); thêm STEAM_REC_KAFKA=127.0.0.1:9094 để re-rank qua Kafka
-uv run --group web uvicorn main:app --app-dir web/backend --port 8000      # API: http://localhost:8000/docs
-cd web/frontend && npm install
-echo "NEXT_PUBLIC_API_URL=http://localhost:8000" > .env.local
-npm run dev                                                                # UI:  http://localhost:3000
-```
-
-Hoặc chạy bằng Docker: `scripts/infra/up.sh --build web` (xem [`docs/infra.md`](docs/infra.md)). User mẫu: `625`, `671`,
-`1004`, `1125`. API contract, biến môi trường và ghi chú cho Windows xem ở [`web/README.md`](web/README.md),
-[`web/backend/README.md`](web/backend/README.md) và [`web/frontend/README.md`](web/frontend/README.md).
-
-## Streaming (Kafka)
-
-Mô phỏng hệ thống chạy online: phát lại 2.28M review của giai đoạn test (01/11–31/12/2022) vào topic Kafka
-`steam.reviews`. Spark Structured Streaming tra từng review với top-20 đã đóng băng ngày 01/11 để tính:
-- game hot theo cửa sổ thời gian;
-- hit-rate theo hệ và theo tuần;
-- throughput và latency.
-
-Gợi ý không được tính lại online.
-
-```bash
 uv run --with huggingface_hub python scripts/demo/fetch_serving.py
-scripts/infra/net.sh                                                    # network ngoài steam-rec-net
-docker compose -f infra/stream/docker-compose.yml up -d                 # kafka (KRaft) + kafka-ui (:8090)
-uv run --group stream python -m streaming.producer --rate 0             # phát hết replay
+uv run steam-rec demo --env demo --user-id 1330009
+```
+
+```text
+# precomputed:h1  (run 20261207T160150Z-1aed5df-v3full)
+  1. The Evil Within          app=268050   Very Positive            [Horror, Survival Horror, ...]
+  2. DARK SOULS™ III          app=374320   Very Positive            [Souls-like, Dark Fantasy, ...]
+  3. Resident Evil Village    app=1196590  Overwhelmingly Positive  [Survival Horror, Horror, ...]
+  4. The Evil Within 2        app=601430   Very Positive            [Horror, Survival Horror, ...]
+```
+
+Đổi hệ gợi ý bằng `--model`, ví dụ `--model sasrec`. Với người dùng mới, thay `--user-id` bằng tag yêu thích:
+
+```bash
+uv run steam-rec demo --env demo --tags "RPG,Open World"
+```
+
+## Web
+
+Trang web cho phép chuyển qua lại giữa 14 hệ, xem lý do của từng gợi ý, tìm game theo tag và xem lịch sử chơi. Khi người
+dùng bấm *I just played this*, danh sách được xếp lại theo event mới nhất.
+
+```bash
+# terminal 1, API tại http://localhost:8000/docs
+uv run --group web uvicorn main:app --app-dir web/backend --port 8000
+
+# terminal 2, giao diện tại http://localhost:3000
+cd web/frontend
+echo "NEXT_PUBLIC_API_URL=http://localhost:8000" > .env.local
+npm ci && npm run dev
+```
+
+Đăng nhập bằng mã người dùng, ví dụ `1330009`, không cần mật khẩu. Chi tiết: [`web/README.md`](web/README.md).
+
+## Streaming
+
+Cần Docker và dữ liệu đã tải ở phần Chạy thử.
+
+```bash
+scripts/infra/net.sh
+docker compose -f infra/stream/docker-compose.yml up -d
+uv run --group stream python -m streaming.producer --rate 0
 docker compose -f infra/stream/docker-compose.yml run --rm stream-job --once
-uv run python -m streaming.check_reference                              # phải in "OK: exact match"
-uv run --group stream streamlit run streaming/dashboard.py              # dashboard: http://localhost:8501
+uv run python -m streaming.check_reference
+uv run --group stream streamlit run streaming/dashboard.py
 ```
 
-- **Đúng.** Phát lại toàn bộ replay thì hit-rate của cả 14 hệ khớp tuyệt đối với đáp án tính offline (14/12).
-- **Thứ tự.** Thứ tự offline vẫn giữ nguyên khi chạy online: Fusion > SASRec > EASE (Fusion hơn SASRec ở 8/9 tuần).
-- **Throughput và latency.** Từ 100 đến 5,000 review/s, job theo kịp hoàn toàn (p50 ≈ 0.7 s, p95 ≈ 1.9 s). Ở 20,000
-  review/s, job xử lý được khoảng 18,000/s và p95 tăng lên 5.1 s.
+`check_reference` so số hit của từng hệ với kết quả tính độc lập từ file gốc và phải in `OK: exact match`. Khi phát đều
+5,000 review/giây với đủ 14 hệ trên một laptop, job luôn theo kịp, median của p50 latency là 0.70 giây và của p95 là 0.96
+giây. Chi tiết: [`streaming/README.md`](streaming/README.md) và [`docs/streaming-report.md`](docs/streaming-report.md).
 
-Chi tiết: [`streaming/README.md`](streaming/README.md), [`docs/streaming-kafka.md`](docs/streaming-kafka.md),
-[`docs/streaming-report.md`](docs/streaming-report.md).
+## Pipeline
 
-## Chạy pipeline
-
-### Cài đặt local
-
-Cần Python 3.13, Java 17+ và Docker.
+Cần Docker và Java 17. Nếu Kaggle yêu cầu đăng nhập, đặt khoá API ở `~/.kaggle/kaggle.json`.
 
 ```bash
-uv sync
-scripts/infra/up.sh            # SILO tại 127.0.0.1:9000 (console :9001), tạo bucket steam-rec; lần đầu tự sinh
-                               # infra/.env (secret, không in ra) và .env (S3_* cho lệnh chạy trên host)
+scripts/infra/up.sh                       # object store SILO, tự sinh mật khẩu ở lần chạy đầu
+uv run steam-rec ingest                   # tải dữ liệu Kaggle vào Bronze
+uv run steam-rec ingest-meta              # bổ sung metadata
+uv run steam-rec run all --scale smoke    # Silver, Gold, huấn luyện, đánh giá, sinh gợi ý
 ```
 
-Thông tin đăng nhập Kaggle đọc từ `~/.kaggle/kaggle.json`, nằm ngoài repo. Hạ tầng Docker theo profile (SILO, Spark
-standalone, Airflow, web) xem ở [`docs/infra.md`](docs/infra.md).
+Mức `smoke` chỉ huấn luyện trên một mẫu nhỏ, nhưng bước Silver vẫn đọc toàn bộ file review hơn 2 GB nên cần máy còn nhiều RAM
+trống. Mỗi stage ghi dấu hoàn thành, nên chạy lại với cùng `--run-id` sẽ bỏ qua phần đã xong. Pipeline cũng chạy được trên cụm
+Spark standalone và Airflow bằng Docker, xem [`docs/infra.md`](docs/infra.md). Lần chạy trên toàn bộ dữ liệu và các mô hình
+GPU dùng Google Colab, xem [`docs/runbook-colab.md`](docs/runbook-colab.md).
 
-### Các lệnh
-
-```bash
-uv run steam-rec ingest                          # Kaggle v28 (cố định version) -> Bronze + manifest (chạy lại = no-op)
-uv run steam-rec ingest-meta                     # HF FronkonGames + SteamSpy -> Bronze game_meta (chạy tiếp được)
-uv run steam-rec run all --scale smoke           # silver -> gold -> train -> evaluate -> recommend (~2 phút)
-uv run steam-rec run all --scale dev             # ~1M review (~5 phút)
-uv run steam-rec run train --run-id <run_id>     # chạy tiếp: stage đã xong sẽ được bỏ qua
-uv run steam-rec report                          # sinh lại reports/benchmark.md (v2)
-uv run steam-rec eda-time                        # so sánh các cặp cutoff -> reports/eda/eda_time_split.json
-```
-
-Các mức quy mô (`smoke`, `dev`, `full`) và grid model nằm trong [`configs/`](configs). Xem cấu hình đã gộp bằng
-`uv run steam-rec show-config`. Trên máy 16 GB RAM, chỉ chạy `smoke` / fixture ở local; dữ liệu thật chạy trên Colab.
-
-### Chạy full trên Colab (Spark + GPU)
-
-Code được gửi lên VM dưới dạng snapshot, Bronze tải thẳng trên VM, mỗi phase checkpoint lên Drive.
-[`scripts/colab/overnight.sh`](scripts/colab/overnight.sh) là state machine chạy tiếp được: phase nào đã xong thì bỏ qua.
-
-```bash
-scripts/colab/overnight.sh                                       # v3: Spark ELT + model Spark + model GPU, evaluate, report
-VER=v4 scripts/colab/overnight.sh                                # v4: fit A/B, rescore, view warm/full/cold, hybrid, report
-VER=v4 COLAB_GPU=cpu COLAB_HIGHMEM=1 PHASES="v4.legacy v4.report3 v4.serving" scripts/colab/overnight.sh
-                                                                 # model Spark legacy (protocol B) + serving bundle 14 hệ
-```
-
-Quy tắc vận hành (hỏi trước khi tiêu CU, timeout, checkpoint, dừng VM) ở
-[`docs/runbook-colab.md`](docs/runbook-colab.md). Kết quả trả về dưới dạng bundle chia nhỏ, kiểm tra SHA-256:
-
-```bash
-uv run steam-rec import --bundle-dir data/inbox/<run_id>     # kiểm tra SHA-256 từng part và từng file rồi import
-python scripts/demo/publish_bundle.py <run_id>              # chủ dự án: phát hành bundle demo lên HF Hub
-uv run python scripts/demo/verify_stream.py data/inbox/stream/<run_id>       # chủ dự án: kiểm tra top-20 v4.1, tính đáp án hit-rate
-uv run --with huggingface_hub python scripts/demo/publish_stream.py data/inbox/stream/<run_id>
-```
+![DAG của pipeline trên Airflow](docs/img/airflow-dag.png)
 
 ## Cấu trúc repo
 
-```
-src/steam_rec/
-  ingestion/     snapshot Kaggle vào Bronze, bổ sung metadata game (HF, SteamSpy)
-  pipelines/     silver, gold, modeling (v2, Spark), modeling_v3 (model GPU), eval_v4 (view, CI, hybrid),
-                 eval_v4_legacy (Spark ALS / CB / popularity theo protocol B), serving_v41 (serving bundle), EDA, bộ chạy stage
-  features/      global temporal split, k-core, tương tác CF
-  models/        popularity, pop_recent, ALS, iALS, CB TF-IDF / embedding, EASE, SASRec, Two-Tower,
-                 bộ chấm top-K dùng chung có mask lịch sử
-  evaluation/    Recall / NDCG / coverage (Python + Spark), bootstrap, báo cáo benchmark
-  serving/       ServingBundle / ServingDemo (pyarrow + numpy): top-20 của 14 hệ nạp lười, cold-start theo tag,
-                 fallback, rule re-rank dùng chung cho web và đánh giá offline
-  storage/       store S3 / local, đường dẫn lake, export bundle và import có kiểm tra
-  common/        config (pydantic + YAML), Spark session, run_id, logging
-configs/         base, môi trường (local / colab / cluster / demo), quy mô (smoke / dev / full), grid model
-scripts/colab/   bootstrap, bộ chạy stage và orchestrator overnight.sh cho VM Colab
-scripts/demo/    kiểm tra / phát hành / tải serving bundle (HF Hub), các script bundle cũ (deprecated)
-streaming/       producer Kafka, job Spark Structured Streaming, kiểm tra đáp án, dashboard Streamlit, benchmark,
-                 đánh giá re-rank offline
-web/             adapter FastAPI (backend/) + giao diện Next.js 16 (frontend/)
-infra/           Docker Compose theo profile: SILO, Spark standalone, Airflow (DAG pipeline), web; infra/stream: Kafka
-tests/           unit (Spark local[2], lake giả) + integration (cần object store)
-docs/ reports/   data contract, runbook, runlog, ghi chú nghiên cứu, báo cáo EDA và benchmark
+```text
+src/steam_rec/   pipeline batch: ingestion, Silver, Gold, mô hình, đánh giá, serving
+streaming/       producer, job Structured Streaming, kiểm tra kết quả, dashboard, benchmark
+web/             backend FastAPI và frontend Next.js
+infra/           Docker Compose cho SILO, Spark, Airflow, web và Kafka
+configs/         cấu hình theo môi trường, quy mô dữ liệu và mô hình
+scripts/         chạy hạ tầng, chạy trên Colab, tải và phát hành serving bundle
+tests/           unit test, integration test và test streaming
+docs/            tài liệu kỹ thuật
+reports/         kết quả EDA và benchmark, kèm số liệu gốc dạng JSON
 ```
 
-## Kiểm thử và chất lượng code
+## Kiểm thử
 
 ```bash
-uv run pytest                                              # unit test: split không rò rỉ, k-core, metric, mask, demo, eval v4
-uv run --group web pytest tests/unit/test_web_backend.py   # API web trên lake giả
-uv run pytest -m integration -o addopts=""                 # cần object store đang chạy (boto3 + s3a)
-uv run ruff check src scripts tests web/backend streaming
-cd web/frontend && npm run lint && npm run build
+uv sync --group dev --group web
+uv run ruff check
+uv run pytest
 ```
 
-Test Spark của streaming chạy trong container (xem [`streaming/README.md`](streaming/README.md)).
+## Tài liệu
 
-## Nguyên tắc kỹ thuật
+- [Data contracts](docs/data-contracts.md): schema các layer, quy tắc chia dữ liệu, định nghĩa metric và serving bundle
+- [Hạ tầng](docs/infra.md): Spark, Airflow, SILO và web bằng Docker
+- [Streaming](docs/streaming-kafka.md): đặc tả luồng sự kiện và hit-rate tham chiếu của 14 hệ
+- [Web demo](docs/web-demo.md): cách web đọc bundle, giải thích gợi ý và xếp lại danh sách
 
-- **Tái lập được.** Version Kaggle được cố định, Bronze bất biến kèm manifest SHA-256, mọi output gắn `run_id`, và
-  hash của config nằm trong `run_id`. Weight SASRec (protocol B) lưu trên Drive, SHA-256 ghi trong
-  [`reports/v4/sasrec_B.json`](reports/v4/sasrec_B.json).
-- **Idempotent và chạy tiếp được.** Stage có marker `_SUCCESS` sẽ được bỏ qua; huấn luyện dài được tách thành từng lần
-  fit theo cấu hình, có thể chạy tiếp khi bị ngắt.
-- **Truyền dữ liệu có kiểm tra.** Bundle được chia nhỏ; khi import, từng part và từng file đều được đối chiếu với manifest.
-- **Đánh giá trung thực.** Chọn trên val, test chạy một lần, có khoảng tin cậy; biến thể thêm sau khi xem test được ghi rõ.
-- **Không có secret trong git.** Thông tin đăng nhập nằm ở `~/.kaggle`, `.env` (đã gitignore) hoặc cache token của CLI.
-- **Ưu tiên một máy.** Spark `local[*]` xử lý được 41M review. Chuyển sang cluster hay Apache Iceberg là thay đổi cấu hình
-  và lớp lưu trữ (xem [`docs/research-iceberg.md`](docs/research-iceberg.md)), không phải viết lại.
-
-## Lộ trình
-
-- Chốt chu kỳ retrain CF bằng cách chạy offline "val rolling" (refit tới t_val, chấm ngay cửa sổ sau).
-- Retrain định kỳ qua Airflow (refit trên toàn bộ dữ liệu để phục vụ), kèm monitoring hit-rate và drift theo tuần.
-- Chấm điểm online từ embedding/factor đã export, để phục vụ mọi user thay vì chỉ user có top-K tính sẵn.
-- Crawler tăng dần cho Steam Web API (`playtime_at_review`, dữ liệu 2023+, game mới) với namespace user riêng.
-- Bảng Apache Iceberg (snapshot, time travel, schema evolution) thay cho thư mục `run=<id>`.
-
-## Nguồn dữ liệu và miễn trừ
-
-- Review, user và game lấy từ dataset Kaggle *Game Recommendations on Steam* (version 28).
-- Mô tả, genres và categories của game lấy từ HF dataset `FronkonGames/steam-games-dataset` (MIT, cố định revision).
-  Tag cho các game thiếu tag trong v28 lấy từ API SteamSpy.
-- Bundle demo và dữ liệu streaming được phát hành tại HF dataset
-  [`paingoat/steam-rec-demo`](https://huggingface.co/datasets/paingoat/steam-rec-demo).
-
-Đây là đồ án môn Big Data, không liên kết và không được bảo trợ bởi Valve Corporation. Steam và logo Steam là nhãn hiệu
-của Valve Corporation. Ảnh game trong web app được tải từ CDN công khai của Steam.
+Đồ án phục vụ mục đích học tập, không liên kết với Valve Corporation. Steam và hình ảnh các game thuộc về chủ sở hữu tương ứng.

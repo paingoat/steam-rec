@@ -19,7 +19,8 @@ Tổng CU: v4.0 tốn 15,2, v4.1 tốn 4,6, tổng **19,8 CU**. Chi tiết: `rep
      phát hành đang nổi.
 3. **Hệ warm tốt nhất là H1: SASRec + 0,25·EASE trộn bằng RRF.**
    - Hệ này hơn SASRec một chút nhưng có ý nghĩa thống kê ở mọi view.
-   - Bước chọn trên val, với cả 185 cấu hình, vẫn ra H1. Các biến thể mới chỉ hoà với H1.
+   - H1 được chọn trên val ở v4.0. Khi mở rộng lên 185 cấu hình ở v4.1, không cấu hình nào hơn H1 quá 0,00001 ndcg@20
+     full trên val, nên giữ H1 vì đơn giản hơn.
 
 ## Các hệ chính (test, protocol B: refit train+val)
 

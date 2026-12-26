@@ -55,6 +55,23 @@ thư mục `data/serving/v4.1/topk/` (15 file, 1.500.000 dòng `(user, model)`),
 Hit-rate của 14 hệ: `docs/streaming-kafka.md` mục 4. Re-ranking theo rule của web (`steam.web.events`) không đi qua
 topic này nên không ảnh hưởng hit-rate.
 
+### Chạy live với 14 hệ (25/12/2026)
+
+Laptop Ryzen 7 7735HS, 16 GB RAM, Ubuntu 26.04. Job chạy liên tục trong khi producer phát đều 5.000 review/s cho tới hết replay.
+
+| Chỉ số | Giá trị |
+|---|---|
+| Review đã xử lý | 2.284.830, trong 748 micro-batch, 458 s |
+| End-to-end | 4.991 review/s |
+| Thời gian batch trung bình | 0,37 s |
+| Độ trễ p50 / p95 (median theo batch) | 0,70 s / 0,96 s |
+| p95 cao nhất | 4,7 s, ở các batch đầu khi job mới khởi động |
+| `check_reference.py` | **exact match** cho cả 14 hệ, mọi tuần |
+
+![Tiến độ và game đang hot khi đã phát hết replay](img/stream-dashboard-hot.jpg)
+
+![Throughput và độ trễ theo micro-batch](img/stream-dashboard-speed.jpg)
+
 ### Lần chạy 11/12/2026 (5 hệ)
 
 
